@@ -1,0 +1,262 @@
+"""
+File management for the mesh tools: result folders, mesh loading and cleaning,
+the spectrum cache, result tables, and the list of meshes for a batch run.
+
+Every mesh gets a result folder named after it. The input mesh is copied there,
+and everything computed from it is written beside the copy.
+"""
+
+import csv
+import shutil
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+import numpy as np
+from scipy.sparse import load_npz, save_npz
+import trimesh
+
+import robust_laplacian
+
+from .spectrum import compute_spectrum_LB
+
+# Extensions picked up in batch mode. trimesh.load_mesh reads all of these.
+MESH_EXTENSIONS = (".stl", ".ply", ".obj")
+
+
+# -------------------- Result folder and input mesh --------------------
+
+def prepare_output_folder(mesh_path: Path, root: Path) -> Path:
+    """
+    Create, if needed, and return the result folder of a mesh:
+    <root>/<mesh file name without extension>.
+    """
+    out_dir = Path(root) / mesh_path.stem
+    out_dir.mkdir(exist_ok=True)
+    return out_dir
+
+
+def copy_mesh_to_folder(mesh_path: Path, out_dir: Path) -> Path:
+    """
+    Copy the input mesh into its result folder, keeping its modification time,
+    and return the path of the copy. Everything downstream reads the copy.
+
+    If a file with that name is already there it is left alone and no copy is
+    made.
+    """
+    dest_mesh = out_dir / mesh_path.name
+    if not dest_mesh.exists():
+        shutil.copy2(mesh_path, dest_mesh)
+    return dest_mesh
+
+
+def mesh_version(mesh_file: Path) -> str:
+    """
+    Version stamp of a mesh file: its modification time, in UTC, as an ISO
+    string. The cache of load_mesh_and_spectrum_with_version is tied to it.
+    """
+    return datetime.fromtimestamp(
+        mesh_file.stat().st_mtime, tz=timezone.utc
+    ).isoformat()
+
+
+def list_mesh_files(folder) -> list:
+    """
+    The meshes of a batch run: every file in `folder` with one of
+    MESH_EXTENSIONS, in alphabetical order.
+    """
+    mesh_dir = Path(folder)
+    if not mesh_dir.exists():
+        raise FileNotFoundError(f"Folder not found: {folder}")
+    return sorted(f for f in mesh_dir.iterdir()
+                  if f.suffix.lower() in MESH_EXTENSIONS)
+
+
+# -------------------- Mesh loading --------------------
+
+def load_largest_component(mesh_file) -> "trimesh.Trimesh":
+    """
+    Load a mesh with trimesh's default processing (which merges duplicate
+    vertices) and return its largest connected component, by vertex count.
+    Used by spectralmesh_dipolar_modes.py.
+    """
+    mesh       = trimesh.load_mesh(mesh_file)
+    components = mesh.split(only_watertight=False)
+    return max(components, key=lambda m: len(m.vertices))
+
+
+# -------------------- Spectrum Cache Logic --------------------
+
+def load_mesh_and_spectrum_with_version(
+    raw_path,
+    cache_dir,
+    version_file,
+    current_version,
+    mode_count
+):
+    """
+    Load the cleaned mesh, its Laplacian matrices and its spectrum from
+    `cache_dir`, computing and caching whatever is missing.
+
+    Cache files, all in cache_dir:
+        <stem>_clean.ply      cleaned mesh: largest component, merged vertices
+        mesh.version          version string of the input the cache was built from
+        L.npz, M.npz          robust-Laplacian stiffness and mass matrices
+        <stem>_spectrum.npz   'evals' and 'modes', trivial mode already dropped.
+                              Also the output file read by other tools.
+
+    Invalidation: when `current_version` differs from the stored one, or the
+    cleaned mesh is missing, the mesh is rebuilt and L, M and the spectrum are
+    deleted, so everything downstream is recomputed from the new mesh.  When
+    the spectrum file holds fewer than `mode_count` modes it is recomputed in
+    full and replaced (ARPACK has to be rerun anyway, so there is nothing to
+    reuse); when it holds more, the first `mode_count` are returned and the
+    file is left as it is.
+    """
+    raw_path     = Path(raw_path)
+    cache_dir    = Path(cache_dir)
+    version_file = Path(version_file)
+    cache_dir.mkdir(parents=True, exist_ok=True)
+
+    mesh_cache     = cache_dir / f"{raw_path.stem}_clean.ply"
+    L_cache        = cache_dir / "L.npz"
+    M_cache        = cache_dir / "M.npz"
+    spectrum_cache = cache_dir / f"{raw_path.stem}_spectrum.npz"
+
+    # 1. Mesh caching + version check
+    saved_version = version_file.read_text().strip() if version_file.exists() else ""
+
+    if not mesh_cache.exists() or saved_version != current_version:
+        mesh = trimesh.load(raw_path, process=False)
+        if isinstance(mesh, trimesh.Scene):
+            mesh = trimesh.util.concatenate(mesh.dump())
+        mesh.merge_vertices()
+        submeshes = mesh.split(only_watertight=False)
+        if len(submeshes) > 1:
+            mesh = max(submeshes, key=lambda m: len(m.vertices))
+            print(f"Kept largest component ({len(mesh.faces)} faces), "
+                  f"dropped {len(submeshes)-1} parts")
+        mesh.remove_unreferenced_vertices()
+        mesh.export(str(mesh_cache), file_type="ply")
+        version_file.write_text(current_version)
+        print(f"Exported cleaned mesh to {mesh_cache}")
+        # Everything derived from the previous mesh is now stale
+        for stale in (L_cache, M_cache, spectrum_cache):
+            stale.unlink(missing_ok=True)
+    else:
+        mesh = trimesh.load(mesh_cache, process=False)
+        print(f"Loaded cleaned mesh from {mesh_cache}")
+
+    verts = np.asarray(mesh.vertices)
+    faces = np.asarray(mesh.faces)
+    n_verts = len(verts)
+
+    # 2. L and M caching
+    if L_cache.exists() and M_cache.exists():
+        L = load_npz(str(L_cache))
+        M = load_npz(str(M_cache))
+        print(f"Loaded L and M matrices from {cache_dir}")
+    else:
+        L, M = robust_laplacian.mesh_laplacian(verts, faces)
+        save_npz(str(L_cache), L)
+        save_npz(str(M_cache), M)
+        print(f"Saved new L and M matrices to {cache_dir}")
+
+    # 3. Spectrum caching
+    if spectrum_cache.exists():
+        data  = np.load(str(spectrum_cache))
+        evals = data['evals']
+        evecs = data['modes']
+        if len(evals) >= mode_count:
+            print(f"Loaded {mode_count} eigenmodes from cache ({len(evals)} available).")
+            return mesh, L, M, evals[:mode_count], evecs[:, :mode_count]
+        print(f"Cache has {len(evals)} modes, {mode_count} requested; recomputing.")
+
+    # +1 for the trivial mode, which compute_spectrum_LB drops; ARPACK needs k < N
+    k = min(mode_count + 1, n_verts - 1)
+    if k < mode_count + 1:
+        print(f"Adjusted k to {k} (n_verts={n_verts}) to avoid k>=N")
+
+    print(f"Computing {k - 1} eigenmodes (k={k})…")
+    start = time.time()
+    evals, evecs = compute_spectrum_LB(verts, faces, k, L=L, M_mat=M)
+    print(f"Computed {len(evals)} modes in {time.time() - start:.2f} s")
+
+    save_cached_spectrum(spectrum_cache, evals, evecs)
+    return mesh, L, M, evals, evecs
+
+
+def save_cached_spectrum(path: Path, eigenvalues: np.ndarray, eigenvectors: np.ndarray) -> None:
+    """
+    Save computed non-trivial eigenpairs into a compressed .npz.
+
+    Parameters
+    ----------
+    path : Path
+        Filepath to write (.npz will be appended if missing).
+    eigenvalues : (k,) ndarray
+    eigenvectors : (n, k) ndarray
+    """
+    # ensure suffix
+    if path.suffix.lower() != ".npz":
+        path = path.with_suffix(path.suffix + ".npz")
+    np.savez_compressed(path, evals=eigenvalues, modes=eigenvectors)
+
+
+# -------------------- Result tables --------------------
+
+def save_dipolar_modes_csv(csv_path: Path, eigenvalues, modes):
+    """
+    Write dipolar modes as a table: the first row holds the eigenvalues, each
+    following row one vertex, with the value of every mode at that vertex.
+    """
+    with csv_path.open("w", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow(["index"] + [f"{lam:.6g}" for lam in eigenvalues])
+        for idx, row in enumerate(modes):
+            writer.writerow([idx] + row.tolist())
+
+
+GYRIFICATION_COLUMNS = [
+    "direction",
+    "lambda_surface", "lambda_hull",
+    "wavelength_surface", "wavelength_hull",
+    "g_dir", "axis_alignment",
+    "axis_surface_x", "axis_surface_y", "axis_surface_z",
+    "axis_hull_x", "axis_hull_y", "axis_hull_z",
+    "area_surface", "area_hull",
+    "g_global", "g_dir_product", "g_global_pow_1p5",
+]
+
+
+def save_gyrification_csv(csv_path: Path, table: dict):
+    """
+    Write the table of gyrification.directional_gyrification: one row per
+    dipolar direction. The last five columns are whole-mesh summaries and
+    repeat on every row. Missing entries are left blank.
+    """
+    def fmt(x):
+        return "" if x is None else f"{x:.10g}"
+
+    g_global = table["g_global"]
+    g_prod   = table["g_dir_product"]
+    g_pow    = table["g_global_pow_1p5"]
+
+    with csv_path.open("w", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow(GYRIFICATION_COLUMNS)
+        for i, d in enumerate(table["directions"]):
+            ax_s, ax_h = d["axis_surface"], d["axis_hull"]
+            writer.writerow([
+                i + 1,
+                fmt(d["lambda_surface"]), fmt(d["lambda_hull"]),
+                fmt(d["wavelength_surface"]), fmt(d["wavelength_hull"]),
+                fmt(d["g_dir"]), fmt(d["axis_alignment"]),
+                fmt(ax_s[0]), fmt(ax_s[1]), fmt(ax_s[2]),
+                fmt(ax_h[0]), fmt(ax_h[1]), fmt(ax_h[2]),
+                fmt(table["area_surface"]), fmt(table["area_hull"]),
+                fmt(g_global), fmt(g_prod), fmt(g_pow),
+            ])
+    print(f"Wrote {csv_path.name}: g_global = {g_global:.4f}, "
+          f"g_global^1.5 = {g_pow:.4f}, "
+          f"g_dir product = {'n/a' if g_prod is None else f'{g_prod:.4f}'}")

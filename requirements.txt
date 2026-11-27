@@ -1,0 +1,6 @@
+numpy
+scipy
+trimesh
+pyvista
+robust_laplacian
+pymeshlab
