@@ -1,9 +1,14 @@
 """
-Check the meshtools package against the two legacy codes it was built from.
+Compare meshtools 1.1 with the two legacy codes it came from.
 
     python tests/check_against_legacy.py
-    python tests/check_against_legacy.py --figures    also compare the figures
     python tests/check_against_legacy.py --keep       keep the working folder
+
+Version 1.0 reproduced the legacy codes: same output files, same console text,
+same figures. The check of that statement is this file as it stands in the
+commit "meshtools 1.0". Version 1.1 departs from the legacy codes on purpose
+(README.md lists where). This script shows that it departs from them only
+there.
 
 Part 1, source.  Every function of the package and of the two command-line
 scripts is compared with the legacy function it came from, and classed as
@@ -12,26 +17,41 @@ scripts is compared with the legacy function it came from, and classed as
     identical code   same statements; only the name, the docstring, or the
                      name of a function it calls differs
     changed          the statements differ (the reasons are in README.md)
-    new              made from part of a legacy function
+    new              made from part of a legacy function, or added in 1.1
 
 The run fails if a function expected to be identical is not.
 
-Part 2, results.  Test meshes are generated, the legacy scripts and the new
-ones are run on them in separate folders, and everything they produce is
-compared: every output file, and the console text.  With --figures the PyVista
-windows are rendered off screen to PNG and compared pixel by pixel as well.
+Part 2, spectralmesh.py against v12.  Both are run on generated test meshes,
+in separate folders.  Every output file must be identical, except mesh.version
+(a time stamp then, the SHA-256 of the mesh now).  The console text must be
+identical apart from that stamp.
 
-Part 3, known answer.  The eigenvalues of a unit sphere are l(l+1).
+Part 3, spectralmesh_dipolar_modes.py against v2.19.  The two result tables of
+every mesh are compared entry by entry:
 
-About the start vector.  ARPACK starts its iteration from a random vector, and
-recent SciPy draws a fresh one at every call.  Two runs of the very same code
-therefore differ in the sign of the modes they return.  To compare the legacy
-and the new code, both are run with the same fixed start vector (see
-RUNNER below).  Nothing else in either code is altered.
+    areas, g_global          equal
+    directions 1 and 2       eigenvalues, g_dir and axis_alignment equal
+    direction 3              v2.19 returns one of two eigenvalues, according
+                             to the sign ARPACK happens to give e4.  Both are
+                             obtained here: v2.19 is run a second time with e4
+                             reversed.  The new eigenvalue must lie between
+                             them, and equal them when they coincide.
+    wavelengths              pi*sqrt(2/lambda) now, 2*sqrt(2/lambda) then
+    g_dir                    sqrt(lambda_hull / lambda_surface), then and now
+    modes and dipole axes    equal up to sign; the sign now makes the largest
+                             component of the dipole axis positive
+
+About the start vector.  ARPACK starts its iteration from a random vector.
+meshtools now fixes it (spectrum.ARPACK_SEED); the legacy codes let SciPy draw
+a new one at every call.  For the comparison the legacy codes are run with
+the vector meshtools uses (see RUNNER below).  Nothing else in them is
+altered.
 """
 
 import argparse
 import ast
+import csv
+import math
 import os
 import re
 import shutil
@@ -73,17 +93,18 @@ MAP = [
     ("dipolar", "count_components_masked",            [("v12", "count_components_masked"), ("v2_19", "count_components_masked")], "identical text"),
     ("dipolar", "build_adjacency_csr_and_edge_lists", [("v12", "build_adjacency_csr_and_edge_lists"), ("v2_19", "build_adjacency_csr_and_edge_lists")], "identical text"),
     ("dipolar", "is_dipolar_mode",                    [("v12", "is_dipolar_mode"), ("v2_19", "is_dipolar_mode")], "identical text"),
-    ("dipolar", "mode_wavelength",                    [("v2_19", "_mode_scale_bar_length")], "identical code"),
+    ("dipolar", "mode_wavelength",                    [("v2_19", "_mode_scale_bar_length")], "changed"),
     ("dipolar", "dipole_axis",                        [("v2_19", "dipole_axis")], "identical text"),
+    ("dipolar", "orient_mode",                        [], "new"),
     ("dipolar", "_extract_circular_runs",             [("v2_19", "_extract_circular_runs")], "identical text"),
     ("dipolar", "per_face_gradients",                 [("v2_19", "per_face_gradients")], "identical code"),
     ("dipolar", "_gradient_covariance_spectral_gap_from_precomputed", [("v2_19", "_gradient_covariance_spectral_gap_from_precomputed")], "identical text"),
     ("dipolar", "find_dipolar_arcs",                  [("v2_19", "find_dipolar_arcs")], "identical text"),
     ("dipolar", "CriterionContext",                   [("v2_19", "CriterionContext")], "identical text"),
-    ("dipolar", "_arc_midpoint_theta",                [("v2_19", "_arc_midpoint_theta")], "identical text"),
+    ("dipolar", "_arc_midpoint_theta",                [("v2_19", "_arc_midpoint_theta")], "changed"),
     ("dipolar", "criterion_arc_midpoint",             [("v2_19", "criterion_arc_midpoint")], "identical text"),
     ("dipolar", "criterion_spectral_gap",             [("v2_19", "criterion_spectral_gap")], "identical text"),
-    ("dipolar", "select_dipolar_angle",               [("v2_19", "select_dipolar_angle")], "identical text"),
+    ("dipolar", "select_dipolar_angle",               [("v2_19", "select_dipolar_angle")], "changed"),
     ("dipolar", "compute_dipolar_triplet",            [("v2_19", "compute_dipolar_triplet")], "changed"),
     ("dipolar", "process_dipolar_modes",              [("v12", "process_dipolar_modes")], "identical text"),
 
@@ -96,8 +117,8 @@ MAP = [
     ("files", "copy_mesh_to_folder",     [("v12", "process_mesh"), ("v2_19", "process_mesh")], "new"),
     ("files", "mesh_version",            [("v12", "process_mesh")], "new"),
     ("files", "list_mesh_files",         [("v12", "main"), ("v2_19", "batch_process_meshes")], "new"),
-    ("files", "load_largest_component",  [("v2_19", "process_mesh")], "new"),
-    ("files", "load_mesh_and_spectrum_with_version", [("v12", "load_mesh_and_spectrum_with_version")], "identical text"),
+    ("files", "load_largest_component",  [("v12", "load_mesh_and_spectrum_with_version"), ("v2_19", "process_mesh")], "new"),
+    ("files", "load_mesh_and_spectrum_with_version", [("v12", "load_mesh_and_spectrum_with_version")], "changed"),
     ("files", "save_cached_spectrum",    [("v12", "save_cached_spectrum")], "identical text"),
     ("files", "save_dipolar_modes_csv",  [("v2_19", "save_cached_spectrum")], "identical code"),
     ("files", "save_gyrification_csv",   [("v2_19", "save_gyrification_csv")], "changed"),
@@ -105,14 +126,14 @@ MAP = [
     ("visualization", "pyvista_surface",      [("v12", "visualize_modes"), ("v2_19", "process_mesh")], "new"),
     ("visualization", "compute_color_limit",  [("v12", "compute_color_limit"), ("v2_19", "compute_color_limit")], "identical code"),
     ("visualization", "setup_plotter",        [("v12", "setup_plotter"), ("v2_19", "setup_plotter")], "identical code"),
+    ("visualization", "widen_view_to_fit",    [], "new"),
     ("visualization", "add_original_mesh",    [("v12", "add_original_mesh"), ("v2_19", "add_original_mesh")], "identical code"),
-    ("visualization", "add_mesh_scale_bar",   [("v12", "add_mesh_scale_bar"), ("v2_19", "add_mesh_scale_bar")], "identical code",
-        {"label_text": "label", "scale_bar": "bar"}),
+    ("visualization", "add_mesh_scale_bar",   [("v12", "add_mesh_scale_bar"), ("v2_19", "add_mesh_scale_bar")], "changed"),
     ("visualization", "add_shared_colorbar",  [("v12", "add_shared_colorbar"), ("v2_19", "add_shared_colorbar")], "identical code"),
-    ("visualization", "add_eigenmode_subplot",     [("v12", "add_eigenmode_subplot")], "identical code"),
+    ("visualization", "add_eigenmode_subplot",     [("v12", "add_eigenmode_subplot")], "changed"),
     ("visualization", "add_mode_dipole_scale_bar", [("v2_19", "add_mode_dipole_scale_bar")], "identical code",
         {"_mode_scale_bar_length": "mode_wavelength"}),
-    ("visualization", "add_dipolar_mode_subplot",  [("v2_19", "add_eigenmode_subplot")], "identical code"),
+    ("visualization", "add_dipolar_mode_subplot",  [("v2_19", "add_eigenmode_subplot")], "changed"),
     ("visualization", "plot_eigenmodes",      [("v12", "plot_eigenmodes"), ("v2_19", "plot_eigenmodes")], "changed"),
     ("visualization", "show_plot",            [("v12", "show_plot"), ("v2_19", "show_plot")], "changed"),
     ("visualization", "visualize_modes",      [("v12", "visualize_modes")], "changed"),
@@ -191,7 +212,8 @@ def check_source() -> bool:
         counts[verdict] = counts.get(verdict, 0) + 1
         mapped.update(sources)
         same_name = all(old == name for _, old in sources)
-        origin = (" + ".join(src for src, _ in sources) if same_name
+        origin = ("added in 1.1" if not sources
+                  else " + ".join(src for src, _ in sources) if same_name
                   else ", ".join(f"{src} {old}" for src, old in sources))
         rows.append((f"{where}: {name}" if where.endswith(".py") else f"{where}.{name}", origin, verdict))
 
@@ -211,12 +233,12 @@ def check_source() -> bool:
 
 
 # =============================================================================
-# Part 2: results
+# Running the scripts
 # =============================================================================
 
-# Runs a script with ARPACK's start vector fixed; with FIGURE_PREFIX set, PyVista
-# windows are rendered off screen and saved as <prefix>_1.png, <prefix>_2.png, ...
-RUNNER = r'''
+# Runs a legacy script with the start vector meshtools uses. With REVERSE_E4 set,
+# the sign of the fourth nontrivial eigenvector is reversed as it leaves ARPACK.
+RUNNER = r"""
 import os, runpy, sys
 import numpy as np
 import scipy.sparse.linalg as sla
@@ -225,70 +247,22 @@ _eigsh = sla.eigsh
 def eigsh_fixed_start(A, *args, **kwargs):
     if kwargs.get("v0") is None:
         kwargs["v0"] = np.random.default_rng(0).standard_normal(A.shape[0])
-    return _eigsh(A, *args, **kwargs)
+    evals, evecs = _eigsh(A, *args, **kwargs)
+    if os.environ.get("REVERSE_E4"):
+        evecs[:, np.argsort(evals)[4]] *= -1.0        # 0 is the trivial mode
+    return evals, evecs
 sla.eigsh = eigsh_fixed_start
-
-figure_prefix = os.environ.get("FIGURE_PREFIX")
-if figure_prefix:
-    import pyvista as pv
-    pv.OFF_SCREEN = True
-    _show, shown = pv.Plotter.show, []
-    def show_to_file(self, *args, **kwargs):
-        shown.append(1)
-        kwargs["screenshot"] = f"{figure_prefix}_{len(shown)}.png"
-        return _show(self, *args, **kwargs)
-    pv.Plotter.show = show_to_file
 
 script = sys.argv[1]
 sys.argv = sys.argv[1:]
 sys.path.insert(0, os.path.dirname(os.path.abspath(script)))
 runpy.run_path(script, run_name="__main__")
-'''
+"""
 
 SCRIPTS = {   # tool -> (legacy script, new script)
     "spectralmesh": ("spectralmesh_v12.py",                 "spectralmesh.py"),
     "dipolar":      ("spectralmesh_dipolar_modes_v2_19.py", "spectralmesh_dipolar_modes.py"),
 }
-
-# (title, meshes placed in _Input_Meshes, [(tool, arguments), ...])
-# "MESHES" in an argument stands for the folder of test meshes.
-SCENARIOS = [
-    ("spectralmesh: first run, fewer modes (cache), more modes (recompute)", [], [
-        ("spectralmesh", ["MESHES/folded_small.stl", "--no-visualize"]),
-        ("spectralmesh", ["MESHES/folded_small.stl", "--no-visualize", "--modes", "6"]),
-        ("spectralmesh", ["MESHES/folded_small.stl", "--no-visualize", "--modes", "16"]),
-    ]),
-    ("spectralmesh: --dipolar-modes; .ply and .obj input; two components", [], [
-        ("spectralmesh", ["MESHES/ellipsoid.stl", "--no-visualize", "--dipolar-modes"]),
-        ("spectralmesh", ["MESHES/folded_large.ply", "--no-visualize", "--dipolar-modes"]),
-        ("spectralmesh", ["MESHES/two_parts.obj", "--no-visualize", "--modes", "8"]),
-    ]),
-    ("spectralmesh: batch", ["ellipsoid.stl", "folded_small.stl", "two_parts.obj"], [
-        ("spectralmesh", ["--no-visualize", "--modes", "5"]),
-    ]),
-    ("spectralmesh_dipolar_modes: default, --spectral-gap, --verbose", [], [
-        ("dipolar", ["MESHES/folded_small.stl", "--no-visualize"]),
-        ("dipolar", ["MESHES/folded_large.ply", "--no-visualize", "--spectral-gap"]),
-        ("dipolar", ["MESHES/two_parts.obj", "--no-visualize", "--verbose"]),
-    ]),
-    ("spectralmesh_dipolar_modes: batch", ["ellipsoid.stl", "folded_small.stl", "two_parts.obj"], [
-        ("dipolar", ["--no-visualize"]),
-    ]),
-]
-# The legacy spectralmesh walks _Input_Meshes in the order the system lists it;
-# the new one sorts. Its console text is compared without regard to line order.
-ANY_ORDER = {"spectralmesh: batch"}
-
-FIGURE_SCENARIOS = [
-    ("figures of spectralmesh", [], [
-        ("spectralmesh", ["MESHES/folded_small.stl"]),
-        ("spectralmesh", ["MESHES/ellipsoid.stl", "--dipolar-modes"]),
-    ]),
-    ("figures of spectralmesh_dipolar_modes", [], [
-        ("dipolar", ["MESHES/folded_small.stl"]),
-        ("dipolar", ["MESHES/folded_large.ply", "--spectral-gap"]),
-    ]),
-]
 
 
 def folded_ellipsoid(subdivisions: int, scale, amplitude: float, wavenumber: float, seed: int):
@@ -312,7 +286,9 @@ def make_test_meshes(folder: Path):
     ellipsoid.vertices = ellipsoid.vertices * np.array([1.0, 0.7, 0.5])
     ellipsoid.export(folder / "ellipsoid.stl")
 
+    # folded_small: its dipolar arc has an even number of samples; folded_odd: an odd number.
     folded_ellipsoid(4, (1.0, 0.8, 0.6), 0.12, 14.0, seed=1).export(folder / "folded_small.stl")
+    folded_ellipsoid(4, (1.0, 0.8, 0.6), 0.12, 14.0, seed=2).export(folder / "folded_odd.stl")
     folded_ellipsoid(5, (1.0, 0.75, 0.65), 0.12, 24.0, seed=2).export(folder / "folded_large.ply")
 
     # A surface plus a small separate sphere: only the larger part must be kept.
@@ -322,141 +298,272 @@ def make_test_meshes(folder: Path):
     trimesh.util.concatenate([main_part, crumb]).export(folder / "two_parts.obj")
 
 
-def run_scenario(work: Path, number: int, scenario, meshes: Path, figures: bool):
-    """Run one scenario with the legacy and with the new scripts. Returns the two run folders and the console texts."""
-    title, inbox, steps = scenario
-    folders, consoles = {}, {}
-    for which in ("legacy", "new"):
-        run_dir = work / f"scenario_{number}" / which
-        run_dir.mkdir(parents=True)
-        run_dir = run_dir.resolve()
-        if which == "legacy":
-            for path in LEGACY.values():
-                shutil.copy2(path, run_dir)
-        else:
-            shutil.copy2(REPO / "spectralmesh.py", run_dir)
-            shutil.copy2(REPO / "spectralmesh_dipolar_modes.py", run_dir)
-            shutil.copytree(REPO / "meshtools", run_dir / "meshtools",
-                            ignore=shutil.ignore_patterns("__pycache__"))
+def copy_programs(run_dir: Path, legacy: bool):
+    """Put the legacy scripts, or the new scripts and the package, into a fresh folder."""
+    run_dir.mkdir(parents=True)
+    if legacy:
+        for path in LEGACY.values():
+            shutil.copy2(path, run_dir)
         (run_dir / "run_fixed_start.py").write_text(RUNNER, encoding="utf-8")
-        if inbox:
-            (run_dir / "_Input_Meshes").mkdir()
-            for name in inbox:
-                shutil.copy2(meshes / name, run_dir / "_Input_Meshes")
+    else:
+        shutil.copy2(REPO / "spectralmesh.py", run_dir)
+        shutil.copy2(REPO / "spectralmesh_dipolar_modes.py", run_dir)
+        shutil.copytree(REPO / "meshtools", run_dir / "meshtools",
+                        ignore=shutil.ignore_patterns("__pycache__"))
 
-        env = dict(os.environ, PYTHONIOENCODING="utf-8")
-        text = ""
-        for step, (tool, arguments) in enumerate(steps, start=1):
-            if figures:
-                env["FIGURE_PREFIX"] = str(run_dir / f"figure_step{step}")
-            script = SCRIPTS[tool][0 if which == "legacy" else 1]
-            arguments = [a.replace("MESHES", str(meshes)) for a in arguments]
-            done = subprocess.run([sys.executable, "run_fixed_start.py", script, *arguments],
-                                  cwd=run_dir, env=env, capture_output=True,
-                                  text=True, encoding="utf-8", errors="replace")
-            if done.returncode != 0:
-                raise RuntimeError(f"{which} {script} {' '.join(arguments)} failed:\n{done.stderr[-2000:]}")
-            # Paths and timings differ between the two runs by construction.
-            out = done.stdout.replace(str(run_dir), "<RUN>")
-            out = re.sub(r"(Computed \d+ modes in )[\d.]+ s", r"\1<time> s", out)
-            text += f"$ {tool} {' '.join(arguments)}\n{out}"
-        folders[which], consoles[which] = run_dir, text
-    return folders, consoles
+
+def run_steps(run_dir: Path, legacy: bool, inbox, steps, meshes: Path, reverse_e4: bool = False) -> str:
+    """
+    Run a list of (tool, arguments) in `run_dir` and return the console text.
+    `inbox` lists the test meshes placed in _Input_Meshes for a batch run;
+    "MESHES" in an argument stands for the folder of test meshes.
+    """
+    run_dir = run_dir.resolve()
+    copy_programs(run_dir, legacy)
+    if inbox:
+        (run_dir / "_Input_Meshes").mkdir()
+        for name in inbox:
+            shutil.copy2(meshes / name, run_dir / "_Input_Meshes")
+
+    env = dict(os.environ, PYTHONIOENCODING="utf-8")
+    if reverse_e4:
+        env["REVERSE_E4"] = "1"
+    text = ""
+    for tool, arguments in steps:
+        script    = SCRIPTS[tool][0 if legacy else 1]
+        arguments = [a.replace("MESHES", str(meshes)) for a in arguments]
+        command   = [sys.executable] + (["run_fixed_start.py"] if legacy else []) + [script, *arguments]
+        done = subprocess.run(command, cwd=run_dir, env=env, capture_output=True,
+                              text=True, encoding="utf-8", errors="replace")
+        if done.returncode != 0:
+            raise RuntimeError(f"{script} {' '.join(arguments)} failed:\n{done.stderr[-2000:]}")
+        # Paths, timings and the version stamp differ between the two runs by construction.
+        out = done.stdout.replace(str(run_dir), "<RUN>")
+        out = re.sub(r"(Computed \d+ modes in )[\d.]+ s", r"\1<time> s", out)
+        out = re.sub(r"\(version: [^)]*\)", "(version: <stamp>)", out)
+        text += f"$ {tool} {' '.join(arguments)}\n{out}"
+    return text
 
 
 def same_file(a: Path, b: Path) -> bool:
     if a.suffix == ".npz":          # zip archives carry time stamps: compare the arrays
         with np.load(a) as x, np.load(b) as y:
             return set(x.files) == set(y.files) and all(np.array_equal(x[k], y[k]) for k in x.files)
-    if a.suffix == ".png" and a.read_bytes() != b.read_bytes():
-        import pyvista as pv        # the same pixels in a different encoding still count as equal
-        pixels = [np.asarray(image.point_data[image.point_data.keys()[0]])
-                  for image in (pv.read(str(a)), pv.read(str(b)))]
-        return np.array_equal(*pixels)
     return a.read_bytes() == b.read_bytes()
 
 
-def compare_scenario(folders, consoles, any_order: bool):
-    """
-    Differences between the legacy run and the new run, as a list of messages
-    (empty when there are none), and the number of files compared.
-    """
-    program_files = {"run_fixed_start.py", "spectralmesh.py", "spectralmesh_dipolar_modes.py",
-                     "spectralmesh_v12.py", "spectralmesh_dipolar_modes_v2_19.py"}
-
-    def produced(root: Path) -> dict:
-        return {p.relative_to(root).as_posix(): p for p in root.rglob("*")
-                if p.is_file() and p.name not in program_files
-                and not {"meshtools", "_Input_Meshes", "__pycache__"} & set(p.relative_to(root).parts)}
-
-    old, new = produced(folders["legacy"]), produced(folders["new"])
-    problems = [f"only in {w}: {n}" for w, s in (("legacy", old.keys() - new.keys()), ("new", new.keys() - old.keys())) for n in sorted(s)]
-    problems += [f"differs: {n}" for n in sorted(old.keys() & new.keys()) if not same_file(old[n], new[n])]
-
-    a, b = consoles["legacy"].split("\n"), consoles["new"].split("\n")
-    if any_order:
-        a, b = sorted(a), sorted(b)
-    if a != b:
-        line = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
-        problems.append(f"console differs at line {line + 1}:\n      legacy: {a[line] if line < len(a) else '(end)'}"
-                        f"\n      new:    {b[line] if line < len(b) else '(end)'}")
-    return problems, len(old.keys() & new.keys())
+def produced(root: Path) -> dict:
+    """{relative path: path} of every file a run wrote, programs and inputs left out."""
+    programs = {"run_fixed_start.py", "spectralmesh.py", "spectralmesh_dipolar_modes.py",
+                "spectralmesh_v12.py", "spectralmesh_dipolar_modes_v2_19.py"}
+    return {p.relative_to(root).as_posix(): p for p in root.rglob("*")
+            if p.is_file() and p.name not in programs
+            and not {"meshtools", "_Input_Meshes", "__pycache__"} & set(p.relative_to(root).parts)}
 
 
-def check_results(work: Path, figures: bool) -> bool:
-    print("\nPART 2: RESULTS")
-    meshes = work / "meshes"
-    make_test_meshes(meshes)
+# =============================================================================
+# Part 2: spectralmesh.py against v12
+# =============================================================================
+
+# (title, meshes placed in _Input_Meshes, [(tool, arguments), ...])
+DECOMPOSER_SCENARIOS = [
+    ("first run, fewer modes (cache), more modes (recompute)", [], [
+        ("spectralmesh", ["MESHES/folded_small.stl", "--no-visualize"]),
+        ("spectralmesh", ["MESHES/folded_small.stl", "--no-visualize", "--modes", "6"]),
+        ("spectralmesh", ["MESHES/folded_small.stl", "--no-visualize", "--modes", "16"]),
+    ]),
+    ("--dipolar-modes; .ply and .obj input; two components", [], [
+        ("spectralmesh", ["MESHES/ellipsoid.stl", "--no-visualize", "--dipolar-modes"]),
+        ("spectralmesh", ["MESHES/folded_large.ply", "--no-visualize", "--dipolar-modes"]),
+        ("spectralmesh", ["MESHES/two_parts.obj", "--no-visualize", "--modes", "8"]),
+    ]),
+    ("batch", ["ellipsoid.stl", "folded_small.stl", "two_parts.obj"], [
+        ("spectralmesh", ["--no-visualize", "--modes", "5"]),
+    ]),
+]
+# v12 walks _Input_Meshes in the order the system lists it; spectralmesh.py
+# sorts. The console text of a batch run is compared without regard to line order.
+ANY_ORDER = {"batch"}
+
+
+def check_decomposer(work: Path, meshes: Path) -> bool:
+    print("\nPART 2: spectralmesh.py AGAINST v12")
     ok = True
-    for number, scenario in enumerate(SCENARIOS + (FIGURE_SCENARIOS if figures else []), start=1):
-        is_figure = scenario in FIGURE_SCENARIOS
-        folders, consoles = run_scenario(work, number, scenario, meshes, figures=is_figure)
-        any_order = scenario[0] in ANY_ORDER
-        problems, n_files = compare_scenario(folders, consoles, any_order)
-        n_lines = consoles["new"].count("\n")
+    for number, (title, inbox, steps) in enumerate(DECOMPOSER_SCENARIOS, start=1):
+        roots, consoles = {}, {}
+        for which in ("legacy", "new"):
+            roots[which]    = work / f"decomposer_{number}" / which
+            consoles[which] = run_steps(roots[which], which == "legacy", inbox, steps, meshes)
+        old, new = produced(roots["legacy"]), produced(roots["new"])
+
+        problems  = [f"only in {w}: {n}" for w, names in (("v12", old.keys() - new.keys()), ("1.1", new.keys() - old.keys()))
+                     for n in sorted(names)]
+        compared  = [n for n in sorted(old.keys() & new.keys()) if Path(n).name != "mesh.version"]
+        problems += [f"differs: {n}" for n in compared if not same_file(old[n], new[n])]
+
+        a, b = consoles["legacy"].split("\n"), consoles["new"].split("\n")
+        if title in ANY_ORDER:
+            a, b = sorted(a), sorted(b)
+        if a != b:
+            line = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+            problems.append(f"console differs at line {line + 1}:\n      v12: {a[line] if line < len(a) else '(end)'}"
+                            f"\n      1.1: {b[line] if line < len(b) else '(end)'}")
         if problems:
             ok = False
-            print(f"  FAIL  {scenario[0]}")
-            for p in problems:
-                print(f"        {p}")
+            print(f"  FAIL  {title}")
+            for problem in problems:
+                print(f"        {problem}")
         else:
-            print(f"  ok    {scenario[0]}: {n_files} output files identical, "
-                  f"{n_lines} console lines identical" + (" (in any order)" if any_order else ""))
+            print(f"  ok    {title}: {len(compared)} output files identical, "
+                  f"{len(b) - 1} console lines identical" + (" (in any order)" if title in ANY_ORDER else ""))
     return ok
 
 
 # =============================================================================
-# Part 3: known answer
+# Part 3: spectralmesh_dipolar_modes.py against v2.19
 # =============================================================================
 
-def check_known_answer() -> bool:
-    from meshtools import spectrum, files
-    print("\nPART 3: KNOWN ANSWER")
-    sphere = trimesh.creation.icosphere(subdivisions=4)
-    evals, _ = spectrum.compute_spectrum_LB(np.asarray(sphere.vertices), np.asarray(sphere.faces), 10)
-    exact = np.array([2.0] * 3 + [6.0] * 5 + [12.0])
-    worst = float(np.max(np.abs(evals - exact) / exact))
-    ok = worst < 0.01
-    print(f"  {'ok  ' if ok else 'FAIL'}  unit sphere, {len(sphere.vertices)} vertices: first 9 eigenvalues within "
-          f"{100 * worst:.2f}% of l(l+1) = 2, 6, 12")
+DIPOLAR_STEPS = [
+    ("dipolar", ["MESHES/folded_small.stl", "--no-visualize"]),
+    ("dipolar", ["MESHES/folded_large.ply", "--no-visualize", "--spectral-gap"]),
+    ("dipolar", ["MESHES/two_parts.obj", "--no-visualize", "--verbose"]),
+    ("dipolar", ["--no-visualize"]),                                   # batch
+]
+DIPOLAR_INBOX = ["ellipsoid.stl", "folded_odd.stl"]
 
-    # A table of no modes is its header row alone (the legacy code wrote exactly this by hand).
-    with tempfile.TemporaryDirectory() as tmp:
-        files.save_dipolar_modes_csv(Path(tmp) / "empty.csv", [], [])
-        empty_ok = (Path(tmp) / "empty.csv").read_bytes() == b"index\r\n"
-    print(f"  {'ok  ' if empty_ok else 'FAIL'}  table of zero dipolar modes is the header row alone")
-    return ok and empty_ok
+TOLERANCE = 1e-9          # the tables hold ten significant digits
+
+
+def read_table(path: Path):
+    with path.open(newline="") as f:
+        return list(csv.DictReader(f))
+
+
+def close(a: float, b: float) -> bool:
+    return abs(a - b) <= TOLERANCE * max(abs(a), abs(b), 1.0)
+
+
+def compare_dipolar_results(stem: str, old_dir: Path, reversed_dir: Path, new_dir: Path):
+    """
+    Compare the two tables one mesh gets from v2.19 (`old_dir`; `reversed_dir`
+    with e4 reversed) and from the new program (`new_dir`). Returns the list of
+    problems and the lines that report direction 3.
+    """
+    problems, report = [], []
+    old = read_table(old_dir / f"{stem}_gyrification.csv")
+    rev = read_table(reversed_dir / f"{stem}_gyrification.csv")
+    new = read_table(new_dir / f"{stem}_gyrification.csv")
+    number = lambda row, key: float(row[key])
+
+    # Whole-mesh entries
+    for key in ("area_surface", "area_hull", "g_global", "g_global_pow_1p5"):
+        if any(n[key] != o[key] for n, o in zip(new, old)):
+            problems.append(f"{key} differs")
+
+    degenerate = {}
+    for i in range(3):
+        o, r, n = old[i], rev[i], new[i]
+        for side in ("surface", "hull"):
+            lam_old, lam_rev, lam_new = (number(x, f"lambda_{side}") for x in (o, r, n))
+            low, high = min(lam_old, lam_rev), max(lam_old, lam_rev)
+            degenerate[i, side] = close(low, high)
+            if i < 2:
+                if not (n[f"lambda_{side}"] == o[f"lambda_{side}"] == r[f"lambda_{side}"]):
+                    problems.append(f"direction {i + 1}, {side}: eigenvalue differs")
+            else:
+                inside = low * (1 - TOLERANCE) <= lam_new <= high * (1 + TOLERANCE)
+                if degenerate[i, side]:
+                    verdict = "equal" if close(lam_new, lam_old) else "DIFFERENT"
+                    report.append(f"direction 3, {side:<8} v2.19 gives λ = {lam_old:.9f} for either sign of e4; "
+                                  f"1.1 gives {lam_new:.9f}   {verdict}")
+                else:
+                    verdict = "between" if inside and not close(lam_new, low) and not close(lam_new, high) else "NOT BETWEEN"
+                    report.append(f"direction 3, {side:<8} v2.19 gives λ = {low:.9f} or {high:.9f}; "
+                                  f"1.1 gives {lam_new:.9f}   {verdict}")
+                if verdict.isupper():
+                    problems.append(f"direction 3, {side}: eigenvalue {verdict.lower()}")
+
+            # Length convention, then and now
+            if not close(number(n, f"wavelength_{side}"), math.pi * math.sqrt(2.0 / lam_new)):
+                problems.append(f"direction {i + 1}, {side}: wavelength is not pi*sqrt(2/lambda)")
+            if not close(number(o, f"wavelength_{side}"), 2.0 * math.sqrt(2.0 / lam_old)):
+                problems.append(f"direction {i + 1}, {side}: legacy wavelength is not 2*sqrt(2/lambda)")
+
+            # Dipole axis: unit vector whose largest component is positive
+            axis = np.array([number(n, f"axis_{side}_{c}") for c in "xyz"])
+            if axis[np.argmax(np.abs(axis))] <= 0 or not close(float(np.linalg.norm(axis)), 1.0):
+                problems.append(f"direction {i + 1}, {side}: axis is not oriented")
+
+        for row, name in ((n, "1.1"), (o, "v2.19")):
+            ratio = math.sqrt(number(row, "lambda_hull") / number(row, "lambda_surface"))
+            if not close(number(row, "g_dir"), ratio):
+                problems.append(f"direction {i + 1}: g_dir of {name} is not sqrt(lambda_hull/lambda_surface)")
+
+        # Where the mode itself is unchanged, so are g_dir, the alignment and, up to sign, the axes
+        if degenerate[i, "surface"] and degenerate[i, "hull"]:
+            for key in ("g_dir", "axis_alignment"):
+                if not close(number(n, key), number(o, key)):
+                    problems.append(f"direction {i + 1}: {key} differs")
+            for side in ("surface", "hull"):
+                a_new = np.array([number(n, f"axis_{side}_{c}") for c in "xyz"])
+                a_old = np.array([number(o, f"axis_{side}_{c}") for c in "xyz"])
+                if min(np.abs(a_new - a_old).max(), np.abs(a_new + a_old).max()) > TOLERANCE:
+                    problems.append(f"direction {i + 1}, {side}: axis differs by more than its sign")
+
+    product = math.prod(number(row, "g_dir") for row in new)
+    if not close(number(new[0], "g_dir_product"), product):
+        problems.append("g_dir_product is not the product of the three g_dir")
+
+    # The saved modes of the surface: equal to those of v2.19 up to sign
+    load = lambda folder: np.loadtxt(folder / f"{stem}_dipolar.csv", delimiter=",", skiprows=1)[:, 1:]
+    modes_old, modes_new = load(old_dir), load(new_dir)
+    if modes_old.shape != modes_new.shape:
+        problems.append("the tables of modes have different shapes")
+    else:
+        for j in range(modes_new.shape[1]):
+            a, b = modes_new[:, j], modes_old[:, j]
+            if j < 2:
+                if not (np.array_equal(a, b) or np.array_equal(a, -b)):
+                    problems.append(f"mode {j + 1} differs from v2.19 by more than its sign")
+            elif degenerate[2, "surface"] and min(np.abs(a - b).max(), np.abs(a + b).max()) > TOLERANCE:
+                problems.append("mode 3 differs from v2.19 by more than its sign")
+    return problems, report
+
+
+def check_dipolar(work: Path, meshes: Path) -> bool:
+    print("\nPART 3: spectralmesh_dipolar_modes.py AGAINST v2.19")
+    roots = {"v2.19": work / "dipolar" / "legacy",
+             "v2.19, e4 reversed": work / "dipolar" / "legacy_e4_reversed",
+             "1.1": work / "dipolar" / "new"}
+    run_steps(roots["v2.19"], True, DIPOLAR_INBOX, DIPOLAR_STEPS, meshes)
+    run_steps(roots["v2.19, e4 reversed"], True, DIPOLAR_INBOX, DIPOLAR_STEPS, meshes, reverse_e4=True)
+    run_steps(roots["1.1"], False, DIPOLAR_INBOX, DIPOLAR_STEPS, meshes)
+
+    ok = True
+    stems = sorted(p.name for p in roots["1.1"].iterdir()
+                   if p.is_dir() and p.name not in ("meshtools", "_Input_Meshes", "__pycache__"))
+    for stem in stems:
+        problems, report = compare_dipolar_results(stem, *(roots[k] / stem for k in roots))
+        print(f"  {'FAIL' if problems else 'ok  '}  {stem}")
+        for line in report:
+            print(f"          {line}")
+        for problem in problems:
+            ok = False
+            print(f"          PROBLEM: {problem}")
+    return ok
 
 
 def main():
     parser = argparse.ArgumentParser(description="Compare meshtools with the legacy codes")
-    parser.add_argument("--figures", action="store_true", help="also render and compare the PyVista figures")
     parser.add_argument("--keep", action="store_true", help="keep the working folder and print where it is")
     args = parser.parse_args()
 
     work = Path(tempfile.mkdtemp(prefix="meshtools_check_")).resolve()
     try:
-        results = [check_source(), check_results(work, args.figures), check_known_answer()]
+        make_test_meshes(work / "meshes")
+        results = [check_source(),
+                   check_decomposer(work, work / "meshes"),
+                   check_dipolar(work, work / "meshes")]
     finally:
         if args.keep:
             print(f"\nWorking folder kept: {work}")

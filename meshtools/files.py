@@ -3,13 +3,16 @@ File management for the mesh tools: result folders, mesh loading and cleaning,
 the spectrum cache, result tables, and the list of meshes for a batch run.
 
 Every mesh gets a result folder named after it. The input mesh is copied there,
-and everything computed from it is written beside the copy.
+and everything computed from it is written beside the copy. The copy is
+replaced when the input no longer has the same content, and the cache is tied
+to that content (mesh_version), so a replaced input is never analysed as the
+old one.
 """
 
 import csv
+import hashlib
 import shutil
 import time
-from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
@@ -36,28 +39,30 @@ def prepare_output_folder(mesh_path: Path, root: Path) -> Path:
     return out_dir
 
 
+def mesh_version(mesh_file: Path) -> str:
+    """
+    Version stamp of a mesh file: the SHA-256 of its content. The cache of
+    load_mesh_and_spectrum_with_version is tied to it.
+    """
+    return hashlib.sha256(Path(mesh_file).read_bytes()).hexdigest()
+
+
 def copy_mesh_to_folder(mesh_path: Path, out_dir: Path) -> Path:
     """
-    Copy the input mesh into its result folder, keeping its modification time,
-    and return the path of the copy. Everything downstream reads the copy.
+    Copy the input mesh into its result folder and return the path of the
+    copy. Everything downstream reads the copy.
 
-    If a file with that name is already there it is left alone and no copy is
-    made.
+    A file of that name already in the folder is kept if it has the same
+    content as the input, and replaced if it has not: the input was changed
+    since the run that left the copy there.
     """
     dest_mesh = out_dir / mesh_path.name
     if not dest_mesh.exists():
         shutil.copy2(mesh_path, dest_mesh)
+    elif mesh_version(dest_mesh) != mesh_version(mesh_path):
+        shutil.copy2(mesh_path, dest_mesh)
+        print(f"{mesh_path.name} is not the mesh of the previous run: copy replaced.")
     return dest_mesh
-
-
-def mesh_version(mesh_file: Path) -> str:
-    """
-    Version stamp of a mesh file: its modification time, in UTC, as an ISO
-    string. The cache of load_mesh_and_spectrum_with_version is tied to it.
-    """
-    return datetime.fromtimestamp(
-        mesh_file.stat().st_mtime, tz=timezone.utc
-    ).isoformat()
 
 
 def list_mesh_files(folder) -> list:
@@ -76,13 +81,27 @@ def list_mesh_files(folder) -> list:
 
 def load_largest_component(mesh_file) -> "trimesh.Trimesh":
     """
-    Load a mesh with trimesh's default processing (which merges duplicate
-    vertices) and return its largest connected component, by vertex count.
-    Used by spectralmesh_dipolar_modes.py.
+    Read a mesh file and return the surface the tools work on. Every step is
+    explicit; trimesh's own processing on loading is switched off.
+
+    1. The triangles are read as the file stores them.
+    2. Vertices at the same position are merged, so that triangles meeting at
+       a point share a vertex. Position alone decides (to 8 decimals, trimesh's
+       tol.merge): normals or texture coordinates stored with the vertices
+       cannot split the surface.
+    3. If several connected components remain, the one with most vertices is
+       kept.
+    4. Vertices that belong to no triangle are dropped.
     """
-    mesh       = trimesh.load_mesh(mesh_file)
-    components = mesh.split(only_watertight=False)
-    return max(components, key=lambda m: len(m.vertices))
+    mesh = trimesh.load_mesh(mesh_file, process=False)
+    mesh.merge_vertices(merge_tex=True, merge_norm=True)
+    submeshes = mesh.split(only_watertight=False)
+    if len(submeshes) > 1:
+        mesh = max(submeshes, key=lambda m: len(m.vertices))
+        print(f"Kept largest component ({len(mesh.faces)} faces), "
+              f"dropped {len(submeshes)-1} parts")
+    mesh.remove_unreferenced_vertices()
+    return mesh
 
 
 # -------------------- Spectrum Cache Logic --------------------
@@ -99,7 +118,7 @@ def load_mesh_and_spectrum_with_version(
     `cache_dir`, computing and caching whatever is missing.
 
     Cache files, all in cache_dir:
-        <stem>_clean.ply      cleaned mesh: largest component, merged vertices
+        <stem>_clean.ply      cleaned mesh (load_largest_component)
         mesh.version          version string of the input the cache was built from
         L.npz, M.npz          robust-Laplacian stiffness and mass matrices
         <stem>_spectrum.npz   'evals' and 'modes', trivial mode already dropped.
@@ -127,16 +146,7 @@ def load_mesh_and_spectrum_with_version(
     saved_version = version_file.read_text().strip() if version_file.exists() else ""
 
     if not mesh_cache.exists() or saved_version != current_version:
-        mesh = trimesh.load(raw_path, process=False)
-        if isinstance(mesh, trimesh.Scene):
-            mesh = trimesh.util.concatenate(mesh.dump())
-        mesh.merge_vertices()
-        submeshes = mesh.split(only_watertight=False)
-        if len(submeshes) > 1:
-            mesh = max(submeshes, key=lambda m: len(m.vertices))
-            print(f"Kept largest component ({len(mesh.faces)} faces), "
-                  f"dropped {len(submeshes)-1} parts")
-        mesh.remove_unreferenced_vertices()
+        mesh = load_largest_component(raw_path)
         mesh.export(str(mesh_cache), file_type="ply")
         version_file.write_text(current_version)
         print(f"Exported cleaned mesh to {mesh_cache}")

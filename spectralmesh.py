@@ -27,9 +27,10 @@ Output
 ------
 A folder named after the mesh, created next to this script, containing:
 
-    <mesh>.<ext>                  copy of the input mesh.
+    <mesh>.<ext>                  copy of the input mesh; replaced when the
+                                  input is replaced by another of the same name.
     <mesh>_clean.ply              cleaned mesh: largest component, merged vertices.
-    mesh.version                  version stamp of the input the cache was built from.
+    mesh.version                  SHA-256 of the input the cache was built from.
     L.npz, M.npz                  stiffness and mass matrices.
     <mesh>_spectrum.npz           'evals' and 'modes', trivial mode dropped.
     <mesh>_spectrum_dipolar.npz   with --dipolar-modes: the three dipolar modes.
@@ -37,9 +38,14 @@ A folder named after the mesh, created next to this script, containing:
 A later run reuses what is already in the folder; see
 meshtools.files.load_mesh_and_spectrum_with_version for the rules.
 
+Each mode panel of the figure has a green bar of length pi*sqrt(2/lambda):
+for a dipolar mode on a sphere of radius R that is pi*R, the distance along
+the surface from the maximum of the mode to its minimum.
+
 This file is the command-line program. The functions it calls are in the
-meshtools package. It was refactored from spectralmesh_v12.py (kept under
-legacy/) without changing what it computes or writes.
+meshtools package. It comes from spectralmesh_v12.py, kept under legacy/.
+Version 1.0 of the package reproduces that code; README.md lists what has
+changed since.
 """
 
 import argparse
@@ -67,10 +73,10 @@ def load_mesh_and_modes(mesh_file, n_modes: int = n_modes_default):
     mesh_path = Path(mesh_file).resolve()
     out_dir   = files.prepare_output_folder(mesh_path, OUTPUT_ROOT)
 
-    # copy + timestamp
+    # copy + version stamp
     dest_mesh       = files.copy_mesh_to_folder(mesh_path, out_dir)
     current_version = files.mesh_version(dest_mesh)
-    print(f"Processing: {dest_mesh.name} (version: {current_version})")
+    print(f"Processing: {dest_mesh.name} (version: {current_version[:12]})")
 
     # Cleaned mesh, L, M and the first n_modes nontrivial eigenpairs, from the
     # cache where it is valid.  The loader also owns <stem>_spectrum.npz, so

@@ -2,13 +2,16 @@
 PyVista figures of eigenmodes on a mesh.
 
 One window: the mesh, a scale bar and a colour bar on the first row, then one
-panel per mode. Two kinds of mode panel exist. They differ in the label and in
-the green reference bar:
+panel per mode. All mode panels are coloured on the scale of the colour bar,
+-limit to +limit (compute_color_limit), so zero is the centre of the colour
+map in every panel.
 
-    add_eigenmode_subplot      used by spectralmesh.py. Bar of length π/√λ,
-                               drawn along y below the mesh.
-    add_dipolar_mode_subplot   used by spectralmesh_dipolar_modes.py. Bar of
-                               length 2√2/√λ (dipolar.mode_wavelength), drawn
+Each mode panel has a green bar of length π√(2/λ) (dipolar.mode_wavelength).
+Two kinds of panel exist. They differ in the label and in where that bar goes:
+
+    add_eigenmode_subplot      used by spectralmesh.py. Bar along y, below
+                               the mesh.
+    add_dipolar_mode_subplot   used by spectralmesh_dipolar_modes.py. Bar
                                along the dipole axis of the mode, beside the
                                mesh.
 
@@ -16,6 +19,7 @@ Entry points: visualize_modes (any set of modes) and show_dipolar_triplet (the
 result of dipolar.compute_dipolar_triplet).
 """
 
+import itertools
 import math
 
 import numpy as np
@@ -30,6 +34,11 @@ PLOT_PARAMS = {
     'cmap': 'coolwarm',
     'line_width': 4,
 }
+
+# Pixels kept free between what is drawn in a panel and the edge of the panel,
+# (horizontal, vertical): the label of a bar is written from the end of the
+# bar rightwards and upwards.
+LABEL_ROOM = (48, 16)
 
 
 # -------------------- Plotting Setup --------------------
@@ -67,6 +76,42 @@ def setup_plotter(surface, shape=(3, 3), size=(1200, 900)):
     return plotter
 
 
+def widen_view_to_fit(plotter, skip=()):
+    """
+    All panels share one camera, which setup_plotter frames on the mesh. A
+    green bar can be longer than that frame. If anything drawn in a panel
+    would run past the edge of the panel, zoom out just enough for it to fit,
+    with room for its label; a view that has that room already is left as it
+    is.
+
+    skip : panels, as (row, column), left out of the reckoning.
+    """
+    camera = plotter.camera
+    focal  = np.array(camera.focal_point)
+    up     = np.array(camera.up) / np.linalg.norm(camera.up)
+    right  = np.cross(np.array(camera.direction), up)
+
+    window_width, window_height = plotter.window_size
+    n_rows, n_columns = plotter.shape
+    panel_width, panel_height = window_width / n_columns, window_height / n_rows
+    aspect = panel_width / panel_height
+    # fraction of the panel, each way from its centre, left for what is drawn
+    usable_x = 1.0 - 2.0 * LABEL_ROOM[0] / panel_width
+    usable_y = 1.0 - 2.0 * LABEL_ROOM[1] / panel_height
+
+    skipped = {plotter.renderers.loc_to_index(panel) for panel in skip}
+    needed  = 0.0          # half-height of the view, in mesh units
+    for index, renderer in enumerate(plotter.renderers):
+        if index in skipped or not renderer.actors:
+            continue
+        b = renderer.bounds
+        corners = np.array(list(itertools.product(b[0:2], b[2:4], b[4:6]))) - focal
+        needed  = max(needed,
+                      np.abs(corners @ up).max() / usable_y,
+                      np.abs(corners @ right).max() / (aspect * usable_x))
+    camera.parallel_scale = max(camera.parallel_scale, needed)
+
+
 def add_original_mesh(plotter, surface):
     """First row, first panel: the mesh in plain grey."""
     plotter.subplot(0, 0)
@@ -80,7 +125,7 @@ def add_mesh_scale_bar(plotter, surface):
     """
     First row, second panel: a black bar along y. Its length is the y extent
     of the mesh rounded up to a multiple of 10, or to a multiple of 0.1 for a
-    mesh narrower than 10. The label is that length rounded to an integer.
+    mesh narrower than 10. The label is that length.
     """
     plotter.subplot(0, 1)
     xmin, _, ymin, ymax, zmin, _ = surface.bounds
@@ -88,10 +133,9 @@ def add_mesh_scale_bar(plotter, surface):
 
     if mesh_width >= 10:
         bar_length = np.ceil(mesh_width / 10) * 10
-        label = f"{int(bar_length)}"
     else:
         bar_length = np.ceil(mesh_width * 10) / 10
-        label = f"{int(round(bar_length))}"
+    label = f"{bar_length:g}"
 
     start = (xmin, ymin, zmin)
     end   = (xmin, ymin + bar_length, zmin)
@@ -110,9 +154,8 @@ def add_mesh_scale_bar(plotter, surface):
 
 def add_shared_colorbar(plotter, limit):
     """
-    First row, third panel: a horizontal colour bar from -limit to +limit.
-    The mode panels are each coloured on their own range of values, not on
-    this one.
+    First row, third panel: a horizontal colour bar from -limit to +limit,
+    the colour scale of every mode panel.
     """
     plotter.subplot(0, 2)
     dummy = pv.PolyData(np.zeros((1, 3)))
@@ -142,11 +185,11 @@ def add_shared_colorbar(plotter, limit):
 
 # -------------------- Mode panel of spectralmesh.py --------------------
 
-def add_eigenmode_subplot(plotter, surface, modes, eigenvalues, faces, index, row, col, text_position, adj_csr, tol=1e-8):
+def add_eigenmode_subplot(plotter, surface, modes, eigenvalues, faces, index, row, col, text_position, adj_csr, tol=1e-8, *, limit):
     """
-    Panel of one mode, as drawn by spectralmesh.py: the field on the mesh, the
-    eigenvalue and the dipolarity verdict as label, and a green bar of length
-    π/√λ along y, below the mesh.
+    Panel of one mode, as drawn by spectralmesh.py: the field on the mesh,
+    coloured from -limit to +limit, the eigenvalue and the dipolarity verdict
+    as label, and a green bar of length π√(2/λ) along y, below the mesh.
     """
     # copy mesh and attach this mode as a scalar field
     mcopy = surface.copy()
@@ -164,6 +207,7 @@ def add_eigenmode_subplot(plotter, surface, modes, eigenvalues, faces, index, ro
         mcopy,
         scalars="eigenmode",
         cmap=PLOT_PARAMS['cmap'],
+        clim=[-limit, limit],
         show_edges=False,
         show_scalar_bar=False
     )
@@ -174,10 +218,8 @@ def add_eigenmode_subplot(plotter, surface, modes, eigenvalues, faces, index, ro
         viewport=True
     )
 
-    # clamp tiny/negative eigenvalues to avoid NaN in sqrt
-    eig      = eigenvalues[index]
-    safe_eig = max(eig, tol)
-    EM_typ_length = np.pi / np.sqrt(safe_eig)
+    # tiny/negative eigenvalues are clamped at tol to avoid NaN in sqrt
+    EM_typ_length = mode_wavelength(eigenvalues[index], tol)
     green_label   = f"{EM_typ_length:.1f}"
 
     # determine where to draw the green bar
@@ -274,11 +316,12 @@ def add_mode_dipole_scale_bar(plotter, surface, values, lam,
 
 def add_dipolar_mode_subplot(plotter, surface, modes, eigenvalues,
                              faces, index, row, col, text_position,
-                             adj_csr, tol):
+                             adj_csr, tol, *, limit):
     """
     Panel of one mode, as drawn by spectralmesh_dipolar_modes.py: the field on
-    the mesh, the eigenvalue and the dipolarity verdict as label, and a green
-    bar of length 2√2/√λ along the dipole axis (add_mode_dipole_scale_bar).
+    the mesh, coloured from -limit to +limit, the eigenvalue and the
+    dipolarity verdict as label, and a green bar of length π√(2/λ) along the
+    dipole axis (add_mode_dipole_scale_bar).
     """
     mode_values = modes[:, index]
     dip = is_dipolar_mode(mode_values, adj_csr, tol)
@@ -289,6 +332,7 @@ def add_dipolar_mode_subplot(plotter, surface, modes, eigenvalues,
         mcopy,
         scalars="eigenmode",
         cmap=PLOT_PARAMS['cmap'],
+        clim=[-limit, limit],
         show_edges=False,
         show_scalar_bar=False
     )
@@ -302,21 +346,23 @@ def add_dipolar_mode_subplot(plotter, surface, modes, eigenvalues,
         viewport=True
     )
 
-    # Green reference bar: length 2√2/√λ (the sphere diameter for a dipole),
-    # along this mode's φ-weighted dipole axis, offset to sit beside the mesh.
+    # Green reference bar: length π√(2/λ) (πR for a dipole on a sphere of
+    # radius R), along this mode's φ-weighted dipole axis, offset to sit
+    # beside the mesh.
     add_mode_dipole_scale_bar(plotter, mcopy, mode_values, eigenvalues[index])
 
 
 # -------------------- The figure --------------------
 
 def plot_eigenmodes(plotter, surface, faces, eigenvalues, modes, n_modes=6, n_columns=3,
-                    adj_csr=None, mode_subplot=add_eigenmode_subplot):
+                    adj_csr=None, mode_subplot=add_eigenmode_subplot, *, limit):
     """
     Draw one panel per mode, row by row, below the first row of the window.
 
     adj_csr : mesh adjacency for the dipolarity label; built here if not given.
     mode_subplot : the function that draws one panel, add_eigenmode_subplot
         (default) or add_dipolar_mode_subplot.
+    limit : every panel is coloured from -limit to +limit.
     """
     if adj_csr is None:
         adj_csr, _, _ = build_adjacency_csr_and_edge_lists(len(surface.points), faces)
@@ -326,7 +372,7 @@ def plot_eigenmodes(plotter, surface, faces, eigenvalues, modes, n_modes=6, n_co
         mode_subplot(
             plotter, surface, modes, eigenvalues,
             faces, i, row, col, (0.4, -0.01),
-            adj_csr, tol=1e-8
+            adj_csr, tol=1e-8, limit=limit
         )
 
 
@@ -351,9 +397,10 @@ def show_plot(surface, faces, eigenvalues, modes, n_modes, n_columns,
     add_shared_colorbar(plotter, limit)
     plot_eigenmodes(plotter, surface, faces,
                     eigenvalues, modes, n_modes, n_columns,
-                    adj_csr, mode_subplot)
+                    adj_csr, mode_subplot, limit=limit)
 
     plotter.link_views()
+    widen_view_to_fit(plotter, skip=[(0, 2)])     # (0, 2) holds only the colour bar
     plotter.show()
 
 
@@ -391,7 +438,7 @@ def show_dipolar_triplet(verts: np.ndarray, faces: np.ndarray, surf: dict):
         # Fallback view when no synthetic dipole was found: show e3+e4. Its
         # Rayleigh quotient is (λ3+λ4)/2 (e3, e4 are M-orthonormal), which is
         # the correct eigenvalue to label — a 0.0 sentinel here would make
-        # the 1/√λ scale bar blow up.
+        # the green bar, of length ∝ 1/√λ, blow up.
         edview = surf['e3'] + surf['e4']
         lam_edview = 0.5 * (λ3 + λ4)
 

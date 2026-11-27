@@ -22,7 +22,9 @@ Dada uma superficie fechada (tipicamente um cortex, em .stl ou .ply), ele:
    varrendo theta em [0, pi) e ficando com o intervalo angular ("arco") em que
    a combinacao passa no teste de dipolaridade. Dentro desse arco, o angulo
    escolhido e o ponto medio (padrao) ou o que maximiza o gap espectral da
-   covariancia do gradiente (opcao --spectral-gap).
+   covariancia do gradiente (opcao --spectral-gap). O ponto medio e o centro
+   do arco, a meio caminho entre a primeira e a ultima amostra, de modo que o
+   resultado nao depende do sinal, que e arbitrario, de e3 e de e4.
 
 3. Repete os passos 1 e 2 para o fecho convexo (convex hull) da mesma
    superficie. O fecho devolvido pelo qhull herda so os vertices da casca
@@ -38,9 +40,10 @@ Dada uma superficie fechada (tipicamente um cortex, em .stl ou .ply), ele:
              comprimento de onda do modo i no fecho convexo
 
    Aqui o comprimento de onda de um modo de autovalor lambda e tomado como
-   2*sqrt(2/lambda) -- numa esfera de raio R o modo dipolar tem lambda = 2/R^2,
-   e essa expressao devolve 2R, o diametro. Como g_i e uma razao, a constante
-   se cancela e a escolha de convencao nao afeta o resultado.
+   pi*sqrt(2/lambda) -- numa esfera de raio R o modo dipolar tem lambda = 2/R^2,
+   e essa expressao devolve pi*R, a distancia, medida sobre a superficie, entre
+   o maximo e o minimo do modo. Como g_i e uma razao, a constante se cancela e
+   a escolha de convencao nao afeta o resultado.
 
 
 COMO USAR
@@ -64,11 +67,16 @@ O QUE SAI
 ---------
 Uma pasta com o nome da malha, contendo:
 
-    <malha>.<ext>               copia da malha de entrada.
+    <malha>.<ext>               copia da malha de entrada. Se a entrada for
+                                trocada por outra malha de mesmo nome, a copia
+                                e substituida.
 
     <malha>_dipolar.csv         os modos dipolares da *superficie*. A primeira
                                 linha traz os autovalores; cada linha seguinte
                                 e um vertice, com o valor do campo em cada modo.
+                                O sinal de cada modo e escolhido de forma que a
+                                maior componente do eixo do seu dipolo seja
+                                positiva.
 
     <malha>_gyrification.csv    uma linha por direcao, comparando superficie e
                                 fecho convexo.
@@ -81,7 +89,7 @@ As colunas sao:
     direction                indice do modo dipolar (1, 2, 3).
     lambda_surface           autovalor do modo na superficie.
     lambda_hull              autovalor do modo correspondente no fecho convexo.
-    wavelength_surface       2*sqrt(2/lambda) para a superficie.
+    wavelength_surface       pi*sqrt(2/lambda) para a superficie.
     wavelength_hull          idem para o fecho convexo.
     g_dir                    o indice direcional, wavelength_surface dividido
                              por wavelength_hull.
@@ -94,6 +102,9 @@ As colunas sao:
                              ordenaram os eixos de maneira diferente e as
                              linhas precisam ser trocadas na mao.
     axis_surface_x/y/z       eixo do dipolo do modo na superficie, normalizado.
+                             Aponta do lobo negativo para o positivo; pela
+                             convencao de sinal acima, sua maior componente e
+                             positiva.
     axis_hull_x/y/z          idem no fecho convexo.
     area_surface             area total da superficie, At.
     area_hull                area do fecho convexo, Ae.
@@ -102,7 +113,7 @@ As colunas sao:
     g_global_pow_1p5         g_global elevado a 3/2, para comparar com o
                              produto dos tres indices direcionais.
 
-As quatro ultimas colunas sao resumos da malha inteira e por isso se repetem
+As cinco ultimas colunas sao resumos da malha inteira e por isso se repetem
 identicas nas tres linhas.
 
 ONDE ESTA O CODIGO
@@ -112,8 +123,9 @@ no pacote meshtools, na mesma pasta: dipolar (teste de dipolaridade e os tres
 modos dipolares), gyrification (fecho convexo e indices direcionais), files
 (pastas, leitura da malha, tabelas) e visualization (figura do PyVista).
 
-Vem de spectralmesh_dipolar_modes_v2_19.py, guardado em legacy/, sem mudanca no
-que calcula ou grava.
+Vem de spectralmesh_dipolar_modes_v2_19.py, guardado em legacy/. A versao 1.0
+do pacote reproduz aquele codigo; o que mudou desde entao esta listado em
+README.md.
 
 """
 
