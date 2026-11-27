@@ -1,0 +1,4 @@
+__pycache__/
+*.pyc
+_Input_Meshes/
+.ipynb_checkpoints/

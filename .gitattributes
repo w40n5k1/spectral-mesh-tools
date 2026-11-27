@@ -1,0 +1,2 @@
+# The legacy files are kept byte for byte, Windows line endings included.
+legacy/*.py -text
