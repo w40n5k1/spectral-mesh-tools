@@ -18,6 +18,7 @@ Bruno Mota, metaBIO lab, Instituto de Física, UFRJ.
 | `meshtools/files.py` | File management: result folders, mesh loading and cleaning, cache, result tables, list of meshes for a batch run. |
 | `meshtools/visualization.py` | PyVista figures. |
 | `legacy/` | `spectralmesh_v12.py` and `spectralmesh_dipolar_modes_v2_19.py`, byte for byte. |
+| `scripts/` | Eight standalone mesh scripts, byte for byte; not built on the module. See "Other scripts". |
 | `tests/check_against_legacy.py` | Compares the module with the legacy codes. |
 | `tests/check_properties.py` | Checks the properties the module is meant to have. |
 
@@ -236,10 +237,31 @@ Not changed; each needs a decision.
    figure shows e3 + e4, which does depend on the signs of the two. It is a
    picture only; no number is derived from it.
 
+## Other scripts
+
+`scripts/` holds eight standalone mesh scripts, byte for byte as they are in
+Dropbox (`PortableDocs/Projetos/Spectral Embedding LB`) on 28 November 2026.
+Nothing in them was changed, and they are not built on `meshtools`. All eight
+compile under Python 3.13. Two were run here: `H_integrator.py --selftest`,
+which passes, and `hemisphere_gen_v2.py`.
+
+| Script | What it does | Notes |
+| --- | --- | --- |
+| `spectralmesh_Power_Specrtrum_Plot.py` | Laplace–Beltrami power spectrum of a field on a surface, computed in spectral windows, cached, and plotted. Batch over `_Input_Meshes`. Its user guide, in Portuguese, is at its top. | Needs `matplotlib`. Carries its own copies of four functions the module has: `remesh_regular`, `_meshlab_absolute`, `load_largest_component`, `prepare_output_folder`. |
+| `H_integrator.py` | Integrated mean curvature ∫H dA of a closed surface, and the shape factor η = ∫H dA / √A. `--pair` takes a pial and an exposed surface; `--selftest` checks a sphere and a torus. | |
+| `mesh_spectral_align_v2.py` | Aligns a target mesh to a reference, by translation and rotation, from the extrema of their dipolar modes. | Needs `networkx` and `pandas`. Reads `<mesh>_spectrum_dipolar.npz`. When that file is missing it runs `py spectralmesh_v11.py`, which is not in this repository (in Dropbox it has the content of v12), and passes `--no-visualize --dipolar-modes` as one argument. |
+| `mesh_spectral_align_HKS_full_FEM.py` | Aligns a target mesh to a reference through heat-kernel signatures, a functional map and ICP. | Needs `networkx`. Has its own `compute_spectrum_LB` and `load_largest_component`. |
+| `hemisphere_gen_v2.py` | Generates a closed unit hemisphere, dome and flat base, as binary STL. | |
+| `mesh_mirror.py` | Mirrors a mesh across the YZ plane. | |
+| `stretcher.py` | Scales an STL by three factors, along x, y and z. | |
+| `sphereLenghtScale.py` | Numerical experiment on the unit sphere: distance from a maximum to the nearest minimum of random spherical harmonics up to l = 30, against π/√(l(l+1)) and π/l. Writes a figure. | Needs `matplotlib`. |
+
 ## Requirements
 
 Python 3 with the packages in `requirements.txt`. `spectralmesh.py` does not
-need `pymeshlab`; the dipolar program uses it to remesh the convex hull.
+need `pymeshlab`; the dipolar program uses it to remesh the convex hull. The
+scripts in `scripts/` need, between them, `matplotlib`, `networkx` and
+`pandas` as well.
 
 ## License
 
