@@ -26,12 +26,14 @@ Laplace–Beltrami eigenmodes e1, e2, e3, e4:
 Signs. The sign of an eigenmode is arbitrary, and the dipolar modes and
 eigenvalues compute_dipolar_triplet returns do not depend on it. Reversing e3
 or e4 maps θ to π − θ; the scan and the choice of θ are symmetric under that
-reflection (_arc_midpoint_theta); and each dipolar mode is finally given the
-sign that makes the largest component of its dipole axis positive
-(orient_mode).
+reflection; and each dipolar mode is finally given the sign that makes the
+largest component of its dipole axis positive (orient_mode).
 
-Lengths. A mode of eigenvalue λ is assigned the length π√(2/λ)
-(mode_wavelength), which is πR for the dipolar modes of a sphere of radius R.
+Lengths. A mode of eigenvalue λ is assigned the wavelength 2π√(2/λ)
+(mode_wavelength): for the dipolar modes of a sphere of radius R, where
+λ = 2/R², that is 2πR, the circumference. In the figures the mode is drawn
+with a bar of length wavelength/π = 2√(2/λ) (mode_scale_bar_length): on that
+sphere, the diameter.
 """
 
 import math
@@ -164,18 +166,31 @@ def is_dipolar_mode(
 
 def mode_wavelength(lam: float, tol: float = 1e-12) -> float:
     """
-    Wavelength assigned to a mode of eigenvalue `lam`: π√(2/λ), a length
+    Wavelength assigned to a mode of eigenvalue `lam`: 2π√(2/λ), a length
     (λ has units 1/length²).
 
     On a sphere of radius R the l=1 (dipole) eigenvalue is λ = 2/R², so
-    π√(2/λ) = πR: the distance, along the surface, from the maximum of a
-    dipolar mode to its minimum. On the unit sphere it is π.
+    2π√(2/λ) = 2πR: one full oscillation of a dipolar mode goes once round a
+    great circle. On the unit sphere it is 2π.
 
-    The one convention of the package: used for the directional gyrification
-    indices, the tables, and the green bars of both figures.
+    Used for the directional gyrification indices and for the tables.
     """
     safe = max(float(lam), tol)
-    return math.pi * math.sqrt(2.0 / safe)
+    return 2.0 * math.pi * math.sqrt(2.0 / safe)
+
+
+def mode_scale_bar_length(lam: float, tol: float = 1e-12) -> float:
+    """
+    Length of the bar drawn for a mode of eigenvalue `lam` in the figures:
+    the wavelength divided by π, 2√(2/λ).
+
+    On a sphere of radius R a dipolar mode has λ = 2/R², and the bar is 2R
+    long: the diameter, which is the straight distance between the maximum
+    and the minimum of the mode. A straight bar beside the mesh can be
+    compared with the mesh; the wavelength, which is measured along the
+    surface, cannot.
+    """
+    return mode_wavelength(lam, tol) / math.pi
 
 
 def dipole_axis(verts: np.ndarray, faces: np.ndarray, values: np.ndarray) -> np.ndarray:
@@ -429,7 +444,9 @@ class CriterionContext:
 
 def _arc_midpoint_theta(arc: np.ndarray, thetas: np.ndarray) -> float:
     """
-    Centre of an arc: the angle midway between its first and its last sample.
+    Centre of an arc as the scan grid shows it: the angle midway between its
+    first and its last sample. Used to list arcs and to compare them; the
+    angle finally selected comes from locate_arc_ends.
 
     With an odd number of samples that is the middle sample. With an even
     number it lies half a grid step above the lower of the two middle samples,
@@ -450,15 +467,65 @@ def _arc_midpoint_theta(arc: np.ndarray, thetas: np.ndarray) -> float:
     return centre if n % 2 else centre + 0.5 * step
 
 
+# Number of halvings used to locate each end of a dipolar arc. Ten of them
+# bring the grid step of 0.5° down to 0.0005°.
+ARC_END_BISECTIONS = 10
+
+
+def locate_arc_ends(arc: np.ndarray,
+                    e3: np.ndarray,
+                    e4: np.ndarray,
+                    adj_csr: sp.csr_matrix,
+                    n_scan: int = 360,
+                    tol: float = 1e-8,
+                    n_bisections: int = ARC_END_BISECTIONS) -> Tuple[float, float]:
+    """
+    Where a dipolar arc begins and where it ends, in radians.
+
+    The scan places each end only within one grid step: somewhere between the
+    outermost sample of the arc, where φ(θ) = cos θ · e3 + sin θ · e4 is
+    dipolar, and the next grid angle, where the scan found it is not. That
+    interval is halved `n_bisections` times, keeping each time the half across
+    which dipolarity changes, and the middle of what is left is returned.
+
+    Returns (start, end) with start < end. The arc is not reduced to [0, π):
+    one that runs across θ = π has end > π (θ and θ + π give the same mode up
+    to sign). An arc that covers the whole circle has no ends; (0, π) is
+    returned for it.
+
+    Reversing e3 or e4 reflects θ to π − θ, and with it every angle tested
+    here, so the two ends of the reflected arc are the reflections of these.
+    """
+    if len(arc) == n_scan:
+        return 0.0, math.pi
+    step = math.pi / n_scan
+
+    def boundary(inside: float, outside: float) -> float:
+        for _ in range(n_bisections):
+            middle = 0.5 * (inside + outside)
+            phi = math.cos(middle) * e3 + math.sin(middle) * e4
+            if is_dipolar_mode(phi, adj_csr, tol):
+                inside = middle
+            else:
+                outside = middle
+        return 0.5 * (inside + outside)
+
+    first = step * int(arc[0])
+    last  = first + step * (len(arc) - 1)
+    return boundary(first, first - step), boundary(last, last + step)
+
+
 def criterion_arc_midpoint(arc: np.ndarray, thetas: np.ndarray,
                            ctx: CriterionContext) -> float:
     """
     Criterion 1 — arc midpoint.
     The centre of the arc maximises the angular margin to both bifurcation
     boundaries (where a new max/min pair is about to nucleate). Cheap, robust;
-    the default.
+    the default. The two boundaries are located by bisection (locate_arc_ends),
+    so the centre is not tied to the scan grid.
     """
-    return _arc_midpoint_theta(arc, thetas)
+    start, end = locate_arc_ends(arc, ctx.e3, ctx.e4, ctx.adj_csr, n_scan=len(thetas))
+    return (0.5 * (start + end)) % math.pi
 
 
 def criterion_spectral_gap(arc: np.ndarray, thetas: np.ndarray,
@@ -518,10 +585,11 @@ def select_dipolar_angle(
     """
     Select θ* from the dipolar arcs (θ on [0, π)), in two stages.
 
-    Stage 1 — choose the arc: take the longest arc; if several tie for longest
-    and lam3, lam4 are supplied, break the tie by the largest wavelength
-    (mode_wavelength) at the midpoint, with λ(θ) = cos²θ · lam3 + sin²θ · lam4
-    (equivalently, the smallest-eigenvalue arc).
+    Stage 1 — choose the arc: take the longest arc, by its number of samples
+    on the scan grid; if several tie for longest and lam3, lam4 are supplied,
+    break the tie by the largest wavelength (mode_wavelength) at the midpoint,
+    with λ(θ) = cos²θ · lam3 + sin²θ · lam4 (equivalently, the
+    smallest-eigenvalue arc).
 
     Stage 2 — choose the angle within that arc: delegate to a named criterion
     from CRITERIA. Default "arc_midpoint" (Criterion 1); "spectral_gap" is
@@ -640,7 +708,7 @@ def compute_dipolar_triplet(verts: np.ndarray,
         # Half-range: each fine step spans 180 / N_SCAN degrees.
         deg_per_step = 180.0 / N_SCAN
         thetas = np.linspace(0, math.pi, N_SCAN, endpoint=False)
-        print(f"{label}Found {len(arcs)} dipolar arc(s):")
+        print(f"{label}Found {len(arcs)} dipolar arc(s) on the {deg_per_step:g}° grid:")
         for ai, a in enumerate(arcs):
             width_deg = len(a) * deg_per_step
             th_mid = _arc_midpoint_theta(a, thetas)
@@ -658,13 +726,13 @@ def compute_dipolar_triplet(verts: np.ndarray,
             n_scan=N_SCAN, verbose=verbose
         )
         method_name = ("spectral-gap (Criterion 3)" if use_spectral_gap else "arc-midpoint (Criterion 1)")
-        print(f"{label}Selected θ* = {np.degrees(theta_star):.2f}°  [{method_name}]")
+        print(f"{label}Selected θ* = {np.degrees(theta_star):.3f}°  [{method_name}]")
 
         c, s = math.cos(theta_star), math.sin(theta_star)
         ed3 = orient_mode(verts, faces, c * e3 + s * e4)
         λ_ed3 = c**2 * λ3 + s**2 * λ4
-        # The centre of an arc with an even number of samples lies between two
-        # tested angles, so the mode there is tested as well.
+        # The centre of an arc is not one of the angles the scan tested, so
+        # the mode there is tested as well.
         if not is_dipolar_mode(ed3, adj_csr, tol=1e-8):
             print(f"{label}Warning: the mode at θ* fails the dipolarity test, "
                   f"although θ* lies inside a dipolar arc.")

@@ -9,7 +9,7 @@ direction i is the ratio of their wavelengths,
           -----------------------------------
           wavelength of mode i on the hull
 
-with the wavelength of a mode of eigenvalue λ taken as π√(2/λ)
+with the wavelength of a mode of eigenvalue λ taken as 2π√(2/λ)
 (dipolar.mode_wavelength); the constant cancels in the ratio, so
 g_i = √(λ_hull / λ_surface). The modes are paired by the order in which they
 appear; the |cos| of the angle between their dipole axes (axis_alignment) is

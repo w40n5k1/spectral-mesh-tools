@@ -6,7 +6,9 @@ panel per mode. All mode panels are coloured on the scale of the colour bar,
 -limit to +limit (compute_color_limit), so zero is the centre of the colour
 map in every panel.
 
-Each mode panel has a green bar of length π√(2/λ) (dipolar.mode_wavelength).
+Each mode panel has a green bar of length 2√(2/λ)
+(dipolar.mode_scale_bar_length): the wavelength of the mode divided by π,
+which for a dipolar mode on a sphere is the diameter of the sphere.
 Two kinds of panel exist. They differ in the label and in where that bar goes:
 
     add_eigenmode_subplot      used by spectralmesh.py. Bar along y, below
@@ -26,7 +28,7 @@ import numpy as np
 import pyvista as pv
 
 from .dipolar import (build_adjacency_csr_and_edge_lists, is_dipolar_mode,
-                      mode_wavelength)
+                      mode_scale_bar_length)
 
 PLOT_PARAMS = {
     'edge_color': 'lightgray',
@@ -189,7 +191,7 @@ def add_eigenmode_subplot(plotter, surface, modes, eigenvalues, faces, index, ro
     """
     Panel of one mode, as drawn by spectralmesh.py: the field on the mesh,
     coloured from -limit to +limit, the eigenvalue and the dipolarity verdict
-    as label, and a green bar of length π√(2/λ) along y, below the mesh.
+    as label, and a green bar of length 2√(2/λ) along y, below the mesh.
     """
     # copy mesh and attach this mode as a scalar field
     mcopy = surface.copy()
@@ -197,7 +199,7 @@ def add_eigenmode_subplot(plotter, surface, modes, eigenvalues, faces, index, ro
 
     # test for dipolarity
     dipolar = is_dipolar_mode(modes[:, index], adj_csr, tol)
-    eigen_label = f"k{index+1} = {eigenvalues[index]:.4f}"
+    eigen_label = f"k{index+1} = {eigenvalues[index]:.3g}"
     dip_label   = "dipolar" if dipolar else "multipolar"
     label       = eigen_label + "\n" + dip_label
 
@@ -219,7 +221,7 @@ def add_eigenmode_subplot(plotter, surface, modes, eigenvalues, faces, index, ro
     )
 
     # tiny/negative eigenvalues are clamped at tol to avoid NaN in sqrt
-    EM_typ_length = mode_wavelength(eigenvalues[index], tol)
+    EM_typ_length = mode_scale_bar_length(eigenvalues[index], tol)
     green_label   = f"{EM_typ_length:.1f}"
 
     # determine where to draw the green bar
@@ -252,7 +254,7 @@ def add_eigenmode_subplot(plotter, surface, modes, eigenvalues, faces, index, ro
 def add_mode_dipole_scale_bar(plotter, surface, values, lam,
                               view_dir=(1.0, 0.0, 0.0), margin_frac=0.03):
     """
-    Draw a green scale bar of length mode_wavelength(lam), oriented along
+    Draw a green scale bar of length mode_scale_bar_length(lam), oriented along
     the mode's φ-weighted dipole axis — the first moment of the field,
 
         d = Σ_i A_i φ_i (p_i − c),   c = Σ_i A_i p_i / Σ_i A_i  (area centroid),
@@ -283,7 +285,7 @@ def add_mode_dipole_scale_bar(plotter, surface, values, lam,
         return
     axis = d / d_norm
 
-    bar_len = mode_wavelength(lam)
+    bar_len = mode_scale_bar_length(lam)
 
     # Offset direction: perpendicular to the axis AND lying in the view plane
     # (axis × view_dir is ⟂ view_dir), so the shift shows on screen.
@@ -320,7 +322,7 @@ def add_dipolar_mode_subplot(plotter, surface, modes, eigenvalues,
     """
     Panel of one mode, as drawn by spectralmesh_dipolar_modes.py: the field on
     the mesh, coloured from -limit to +limit, the eigenvalue and the
-    dipolarity verdict as label, and a green bar of length π√(2/λ) along the
+    dipolarity verdict as label, and a green bar of length 2√(2/λ) along the
     dipole axis (add_mode_dipole_scale_bar).
     """
     mode_values = modes[:, index]
@@ -346,9 +348,9 @@ def add_dipolar_mode_subplot(plotter, surface, modes, eigenvalues,
         viewport=True
     )
 
-    # Green reference bar: length π√(2/λ) (πR for a dipole on a sphere of
-    # radius R), along this mode's φ-weighted dipole axis, offset to sit
-    # beside the mesh.
+    # Green reference bar: length 2√(2/λ) (the diameter, for a dipole on a
+    # sphere), along this mode's φ-weighted dipole axis, offset to sit beside
+    # the mesh.
     add_mode_dipole_scale_bar(plotter, mcopy, mode_values, eigenvalues[index])
 
 

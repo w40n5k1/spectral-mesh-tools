@@ -1,36 +1,45 @@
 """
-Check the properties meshtools 1.1 is meant to have.
+Check the properties meshtools 1.2 is meant to have.
 
     python tests/check_properties.py
     python tests/check_properties.py --figures    also check the figures
 
 Part 1, signs.  The sign of an eigenmode is arbitrary.  Reversing e3 or e4
 maps θ to π − θ, so the centre of an arc must be reflected with the arc: this
-is checked for every arc the scan can return, 360 starting samples by 360
-lengths.  Then the first four modes of a surface are handed to
-dipolar.compute_dipolar_triplet with each of the 16 combinations of signs; the
-three eigenvalues and the three modes it returns must be the same every time.
-Two surfaces are used: on one the dipolar arc has an even number of samples,
-on the other an odd number.  For comparison the same is done with the rule of
-v2.19 for the middle of an arc.
+is checked, for the centre on the scan grid, on every arc the scan can return,
+360 starting samples by 360 lengths.  Then the first four modes of a surface
+are handed to dipolar.compute_dipolar_triplet with each of the 16 combinations
+of signs; the three eigenvalues and the three modes it returns must be the
+same every time.  Two surfaces are used: on one the dipolar arc has an even
+number of samples, on the other an odd number.  For comparison the same is
+done with the rule of v2.19 for the middle of an arc.
 
-Part 2, replaced input and repeated runs.  Both programs are run on a mesh;
+Part 2, ends of a dipolar arc.  Each end located by bisection must be a place
+where dipolarity changes: dipolar just inside, not dipolar just outside.  More
+halvings must not move the centre of the arc by more than the resolution
+claimed.  The centre must lie within half a grid step of the centre the scan
+grid shows.
+
+Part 3, replaced input and repeated runs.  Both programs are run on a mesh;
 the mesh file is replaced by a different mesh of the same name; both are run
 again.  Every file they then leave must be identical to what a first run on
 the second mesh leaves in an empty folder.
 
-Part 3, a sphere.  Eigenvalues l(l+1)/R²; length π√(2/λ) = πR for the three
-dipolar modes; directional gyrification indices of 1.
+Part 4, a sphere.  Eigenvalues l(l+1)/R²; wavelength 2π√(2/λ) = 2πR and bar
+length 2√(2/λ) = 2R for the three dipolar modes; directional gyrification
+indices of 1.
 
-Part 4, mesh cleaning.  A closed surface must come out closed and in one piece
-whether the file stores it as loose triangles (.stl) or with one normal per
-face corner (.obj).
+Part 5, mesh cleaning and its cache.  A closed surface must come out closed
+and in one piece whether the file stores it as loose triangles (.stl) or with
+one normal per face corner (.obj).  The cleaned mesh read back from the cache
+must be, to the last bit, the one that was stored.
 
-Part 5, figures (--figures).  Both figures are built off screen and what goes
+Part 6, figures (--figures).  Both figures are built off screen and what goes
 into them is inspected: every mode panel is coloured on the range of the
 colour bar; the scale bar is labelled with its length; each green bar has
-length π√(2/λ) and is labelled with it.  The figures of a strongly folded
-surface are then rendered, and the image is searched for a green bar that
+length 2√(2/λ) and is labelled with it; each eigenvalue is written with three
+significant digits.  The figures of a surface elongated along the line of
+sight are then rendered, and the image is searched for a green bar that
 reaches the edge of its panel, which is what a bar cut by the panel looks
 like.  On Linux without a display, run under xvfb-run.
 """
@@ -71,8 +80,8 @@ def quietly(function, *args, **kwargs):
 # Part 1: signs
 # =============================================================================
 
-def legacy_arc_middle(arc, thetas):
-    """The middle of an arc as v2.19 took it."""
+def legacy_arc_middle(arc, thetas, ctx=None):
+    """The middle of an arc as v2.19 took it: one sample of the scan grid."""
     return float(thetas[arc[len(arc) // 2]])
 
 
@@ -120,8 +129,8 @@ def check_signs() -> bool:
     print("PART 1: SIGNS")
     wrong = arcs_whose_centre_is_not_reflected(dipolar._arc_midpoint_theta)
     ok    = wrong == 0
-    print(f"  {verdict(ok)}  every arc on the grid, {359 * 360 + 1} in all: centre of the reflected arc = reflection "
-          f"of the centre, {wrong} exceptions (with the middle sample of v2.19: "
+    print(f"  {verdict(ok)}  every arc on the grid, {359 * 360 + 1} in all: grid centre of the reflected arc = "
+          f"reflection of the grid centre, {wrong} exceptions (with the middle sample of v2.19: "
           f"{arcs_whose_centre_is_not_reflected(legacy_arc_middle)} exceptions)")
     for seed in (1, 2):
         mesh = folded_ellipsoid(4, (1.0, 0.8, 0.6), 0.12, 14.0, seed=seed)
@@ -139,19 +148,58 @@ def check_signs() -> bool:
             print(f"    {verdict(good)}  {criterion:<13} 16 sign combinations: eigenvalues agree to "
                   f"{d_eig:.1e} (relative), modes to {d_mode:.1e}")
 
-        current = dipolar._arc_midpoint_theta
-        dipolar._arc_midpoint_theta = legacy_arc_middle
+        current = dipolar.CRITERIA["arc_midpoint"]
+        dipolar.CRITERIA["arc_midpoint"] = legacy_arc_middle
         try:
             d_eig, d_mode = spread_over_signs(verts, faces, evals, modes, False)
         finally:
-            dipolar._arc_midpoint_theta = current
+            dipolar.CRITERIA["arc_midpoint"] = current
         print(f"          with the middle sample of v2.19 instead: eigenvalues agree to "
               f"{d_eig:.1e} (relative), modes to {d_mode:.1e}")
     return ok
 
 
 # =============================================================================
-# Part 2: replaced input and repeated runs
+# Part 2: ends of a dipolar arc
+# =============================================================================
+
+def check_arc_ends() -> bool:
+    print("\nPART 2: ENDS OF A DIPOLAR ARC")
+    n_scan     = 360
+    step       = math.pi / n_scan
+    resolution = step / 2 ** dipolar.ARC_END_BISECTIONS
+    print(f"  grid step {math.degrees(step):g}°, {dipolar.ARC_END_BISECTIONS} halvings: "
+          f"each end located to {math.degrees(resolution):.5f}°")
+    ok = True
+    for seed in (1, 2):
+        mesh = folded_ellipsoid(4, (1.0, 0.8, 0.6), 0.12, 14.0, seed=seed)
+        verts, faces = np.asarray(mesh.vertices), np.asarray(mesh.faces)
+        _, modes = spectrum.compute_spectrum_LB(verts, faces, dipolar.n_modes_default + 2)
+        e3, e4 = modes[:, 2], modes[:, 3]
+        adjacency, _, _ = dipolar.build_adjacency_csr_and_edge_lists(len(verts), faces)
+        arc = quietly(dipolar.find_dipolar_arcs, e3, e4, faces, adjacency, n_scan=n_scan)[0]
+        is_dipolar = lambda theta: dipolar.is_dipolar_mode(math.cos(theta) * e3 + math.sin(theta) * e4, adjacency, 1e-8)
+
+        start, end = dipolar.locate_arc_ends(arc, e3, e4, adjacency, n_scan=n_scan)
+        changes = (is_dipolar(start + resolution) and not is_dipolar(start - resolution)
+                   and is_dipolar(end - resolution) and not is_dipolar(end + resolution))
+
+        finer  = dipolar.locate_arc_ends(arc, e3, e4, adjacency, n_scan=n_scan, n_bisections=20)
+        centre = 0.5 * (start + end)
+        moved  = abs(centre - 0.5 * sum(finer))
+        on_grid = step * (int(arc[0]) + 0.5 * (len(arc) - 1))
+        off     = abs(centre - on_grid)
+
+        good = changes and moved <= resolution and off <= 0.5 * step
+        ok &= good
+        print(f"  {verdict(good)}  surface {seed}: arc from {math.degrees(start):.4f}° to {math.degrees(end):.4f}°; "
+              f"dipolarity changes at both ends: {changes}; centre {math.degrees(centre):.4f}°, "
+              f"moved by {math.degrees(moved):.5f}° with 20 halvings, {math.degrees(off):.3f}° from the grid centre")
+    return ok
+
+
+# =============================================================================
+# Part 3: replaced input and repeated runs
 # =============================================================================
 
 def run_both_programs(folder: Path, mesh_file: Path):
@@ -164,7 +212,7 @@ def run_both_programs(folder: Path, mesh_file: Path):
 
 
 def check_replaced_input(work: Path) -> bool:
-    print("\nPART 2: REPLACED INPUT AND REPEATED RUNS")
+    print("\nPART 3: REPLACED INPUT AND REPEATED RUNS")
     first = trimesh.creation.icosphere(subdivisions=3)
     first.vertices = first.vertices * np.array([1.0, 0.7, 0.5])
     second = folded_ellipsoid(4, (1.0, 0.8, 0.6), 0.12, 14.0, seed=1)
@@ -200,11 +248,11 @@ def check_replaced_input(work: Path) -> bool:
 
 
 # =============================================================================
-# Part 3: a sphere
+# Part 4: a sphere
 # =============================================================================
 
 def check_sphere() -> bool:
-    print("\nPART 3: A SPHERE")
+    print("\nPART 4: A SPHERE")
     radius = 3.0
     sphere = trimesh.creation.icosphere(subdivisions=4, radius=radius)
     verts, faces = np.asarray(sphere.vertices), np.asarray(sphere.faces)
@@ -216,15 +264,18 @@ def check_sphere() -> bool:
     print(f"  {verdict(ok_eigs)}  radius {radius:g}, {len(verts)} vertices: first 9 eigenvalues within "
           f"{100 * worst:.2f}% of l(l+1)/R²")
 
-    ok_exact = dipolar.mode_wavelength(2.0) == math.pi
-    print(f"  {verdict(ok_exact)}  mode_wavelength(2) is π: the dipolar modes of the unit sphere")
+    ok_exact = dipolar.mode_wavelength(2.0) == 2.0 * math.pi and dipolar.mode_scale_bar_length(2.0) == 2.0
+    print(f"  {verdict(ok_exact)}  dipolar modes of the unit sphere (λ = 2): mode_wavelength is 2π, "
+          f"mode_scale_bar_length is 2")
 
     surf    = quietly(dipolar.compute_dipolar_triplet, verts, faces)
     lengths = [dipolar.mode_wavelength(lam) for lam in surf["eigs"]]
-    worst   = max(abs(x - math.pi * radius) for x in lengths) / (math.pi * radius)
-    ok_len  = len(lengths) == 3 and worst < 0.005
-    print(f"  {verdict(ok_len)}  three dipolar modes, lengths {', '.join(f'{x:.4f}' for x in lengths)}; "
-          f"πR = {math.pi * radius:.4f} (within {100 * worst:.3f}%)")
+    bars    = [dipolar.mode_scale_bar_length(lam) for lam in surf["eigs"]]
+    worst   = max(abs(x - 2.0 * math.pi * radius) for x in lengths) / (2.0 * math.pi * radius)
+    ok_len  = len(lengths) == 3 and worst < 0.005 and all(abs(b - 2.0 * radius) < 0.01 * radius for b in bars)
+    print(f"  {verdict(ok_len)}  three dipolar modes: wavelengths {', '.join(f'{x:.4f}' for x in lengths)}, "
+          f"2πR = {2.0 * math.pi * radius:.4f} (within {100 * worst:.3f}%); "
+          f"bars {', '.join(f'{b:.4f}' for b in bars)}, 2R = {2.0 * radius:g}")
 
     hull_mesh, hull_remesh, _ = gyrification.convex_hull_remeshed(sphere)
     hull  = quietly(dipolar.compute_dipolar_triplet, np.asarray(hull_remesh.vertices), np.asarray(hull_remesh.faces))
@@ -243,7 +294,7 @@ def check_sphere() -> bool:
 
 
 # =============================================================================
-# Part 4: mesh cleaning
+# Part 5: mesh cleaning and its cache
 # =============================================================================
 
 def write_flat_shaded_obj(mesh, path: Path):
@@ -255,7 +306,7 @@ def write_flat_shaded_obj(mesh, path: Path):
 
 
 def check_cleaning(work: Path) -> bool:
-    print("\nPART 4: MESH CLEANING")
+    print("\nPART 5: MESH CLEANING AND ITS CACHE")
     folder = work / "cleaning"
     folder.mkdir()
     sphere = trimesh.creation.icosphere(subdivisions=3)
@@ -280,22 +331,42 @@ def check_cleaning(work: Path) -> bool:
     v12     = largest(v12)
     print(f"          flat_shaded.obj through the recipe of v2.19: largest component of {len(v2_19.faces)} face; "
           f"through that of v12: of {len(v12.faces)} face")
+
+    # The cache: a mesh whose coordinates need double precision, loaded twice.
+    surface = folded_ellipsoid(4, (1.0, 0.8, 0.6), 0.12, 14.0, seed=1)
+    surface.export(folder / "double.obj", digits=17)
+    cache, stamp = folder / "double", files.mesh_version(folder / "double.obj")
+    first  = quietly(files.load_mesh_and_spectrum_with_version, folder / "double.obj", cache, cache / "mesh.version", stamp, 3)[0]
+    second = quietly(files.load_mesh_and_spectrum_with_version, folder / "double.obj", cache, cache / "mesh.version", stamp, 5)[0]
+    same   = np.array_equal(first.vertices, second.vertices) and np.array_equal(first.faces, second.faces)
+
+    surface.export(folder / "single.ply")                # the PLY writer of trimesh, which v12 used for the cache
+    lost = np.abs(np.asarray(trimesh.load_mesh(folder / "single.ply", process=False).vertices) - surface.vertices).max()
+    ok &= same
+    print(f"  {verdict(same)}  cleaned mesh of the first run and the one read back from the cache by the second: "
+          f"identical (the PLY writer v12 used changes the coordinates by up to {lost:.1e})")
     return ok
 
 
 # =============================================================================
-# Part 5: figures
+# Part 6: figures
 # =============================================================================
 
 def record_figure(draw):
     """
     Build a figure off screen and return what was put into it: a list of
-    ("mesh", mesh, keyword arguments) and ("labels", points, labels).
+    ("mesh", mesh, keyword arguments), ("labels", points, labels) and
+    ("text", text, None).
     """
     import pyvista as pv
     pv.OFF_SCREEN = True
     added = []
     add_mesh, add_point_labels, show = pv.Plotter.add_mesh, pv.Plotter.add_point_labels, pv.Plotter.show
+    add_text = pv.Plotter.add_text
+
+    def recording_add_text(self, text, *args, **kwargs):
+        added.append(("text", text, None))
+        return add_text(self, text, *args, **kwargs)
 
     def recording_add_mesh(self, mesh, *args, **kwargs):
         added.append(("mesh", mesh, kwargs))
@@ -306,16 +377,18 @@ def record_figure(draw):
         return add_point_labels(self, *args, **kwargs)
 
     pv.Plotter.add_mesh, pv.Plotter.add_point_labels = recording_add_mesh, recording_add_point_labels
+    pv.Plotter.add_text = recording_add_text
     pv.Plotter.show = lambda self, *args, **kwargs: self.close()
     try:
         draw()
     finally:
         pv.Plotter.add_mesh, pv.Plotter.add_point_labels, pv.Plotter.show = add_mesh, add_point_labels, show
+        pv.Plotter.add_text = add_text
     return added
 
 
 def inspect_figure(title: str, added, eigenvalues, modes) -> bool:
-    """Colour range of the mode panels, label of the scale bar, length and label of the green bars."""
+    """Colour range of the mode panels, label of the scale bar, length and label of the green bars, eigenvalue labels."""
     import pyvista as pv
     length = lambda line: float(np.linalg.norm(np.asarray(line.points)[-1] - np.asarray(line.points)[0]))
 
@@ -337,13 +410,17 @@ def inspect_figure(title: str, added, eigenvalues, modes) -> bool:
             print(f"  {verdict(good)}  {title}: scale bar of length {length(mesh):g}, labelled {label}")
         else:
             green.append((length(mesh), label))
-    expected  = [dipolar.mode_wavelength(lam) for lam in eigenvalues]
+    expected  = [dipolar.mode_scale_bar_length(lam) for lam in eigenvalues]
     # PyVista stores the end points of a line in single precision
     ok_green  = (len(green) == len(expected)
                  and all(abs(l - e) < 1e-6 * e and label == f"{e:.1f}" for (l, label), e in zip(green, expected)))
-    print(f"  {verdict(ok_green)}  {title}: {len(green)} green bars of length π√(2/λ), labelled "
+    print(f"  {verdict(ok_green)}  {title}: {len(green)} green bars of length 2√(2/λ), labelled "
           f"{', '.join(label for _, label in green)}")
-    return ok_colour and ok_bars and ok_green
+
+    written  = [text.split("\n")[0] for kind, text, _ in added if kind == "text" and text.startswith("k")]
+    ok_text  = written == [f"k{i + 1} = {lam:.3g}" for i, lam in enumerate(eigenvalues)]
+    print(f"  {verdict(ok_text)}  {title}: eigenvalues written as {', '.join(written)}")
+    return ok_colour and ok_bars and ok_green and ok_text
 
 
 def render_figure(draw):
@@ -381,9 +458,10 @@ def panels_with_cut_bar(image, shape, border: int = 3) -> int:
 
 def check_figures() -> bool:
     from meshtools import visualization
-    print("\nPART 5: FIGURES")
+    print("\nPART 6: FIGURES")
+    # A surface the size of a cortex in millimetres, away from the origin: eigenvalues of order 1e-4.
     mesh = folded_ellipsoid(4, (1.0, 0.8, 0.6), 0.12, 14.0, seed=1)
-    verts, faces = np.asarray(mesh.vertices), np.asarray(mesh.faces)
+    verts, faces = np.asarray(mesh.vertices) * 80.0 + 128.0, np.asarray(mesh.faces)
 
     evals, modes = spectrum.compute_spectrum_LB(verts, faces, 7)
     added = record_figure(lambda: visualization.visualize_modes(verts, faces, evals, modes, 6))
@@ -395,8 +473,10 @@ def check_figures() -> bool:
     added = record_figure(lambda: visualization.show_dipolar_triplet(verts, faces, surf))
     ok &= inspect_figure("spectralmesh_dipolar_modes.py", added, eigs, shown)
 
-    # A strongly folded surface: its green bars are longer than the frame set on the mesh.
-    mesh = folded_ellipsoid(5, (1.0, 0.8, 0.6), 0.45, 16.0, seed=4)
+    # A surface elongated along x, the line of sight. Its longest bar is about
+    # as long as the surface is deep, and spectralmesh.py draws every bar
+    # along y, where the surface is narrow.
+    mesh = folded_ellipsoid(4, (2.0, 0.6, 0.8), 0.12, 14.0, seed=1)
     verts, faces = np.asarray(mesh.vertices), np.asarray(mesh.faces)
     evals, modes = spectrum.compute_spectrum_LB(verts, faces, 13)
     surf = quietly(dipolar.compute_dipolar_triplet, verts, faces)
@@ -411,19 +491,19 @@ def check_figures() -> bool:
         finally:
             visualization.widen_view_to_fit = widen
         ok &= cut == 0
-        print(f"  {verdict(cut == 0)}  {title}, strongly folded surface: green bar cut by its panel in {cut} panels "
-              f"(with the view left framed on the mesh: in {cut_without})")
+        print(f"  {verdict(cut == 0)}  {title}, surface elongated along the line of sight: green bar cut by its "
+              f"panel in {cut} panels (with the view left framed on the mesh: in {cut_without})")
     return ok
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Check the properties of meshtools 1.1")
+    parser = argparse.ArgumentParser(description="Check the properties of meshtools 1.2")
     parser.add_argument("--figures", action="store_true", help="also build and inspect the PyVista figures")
     args = parser.parse_args()
 
     work = Path(tempfile.mkdtemp(prefix="meshtools_properties_")).resolve()
     try:
-        results = [check_signs(), check_replaced_input(work), check_sphere(), check_cleaning(work)]
+        results = [check_signs(), check_arc_ends(), check_replaced_input(work), check_sphere(), check_cleaning(work)]
         if args.figures:
             results.append(check_figures())
     finally:

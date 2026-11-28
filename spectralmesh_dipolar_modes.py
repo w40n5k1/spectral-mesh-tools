@@ -23,8 +23,9 @@ Dada uma superficie fechada (tipicamente um cortex, em .stl ou .ply), ele:
    a combinacao passa no teste de dipolaridade. Dentro desse arco, o angulo
    escolhido e o ponto medio (padrao) ou o que maximiza o gap espectral da
    covariancia do gradiente (opcao --spectral-gap). O ponto medio e o centro
-   do arco, a meio caminho entre a primeira e a ultima amostra, de modo que o
-   resultado nao depende do sinal, que e arbitrario, de e3 e de e4.
+   do arco, a meio caminho entre as suas duas extremidades, cada uma
+   localizada por bissecao a partir da grade de 0,5 grau. Assim o resultado
+   nao depende do sinal, que e arbitrario, de e3 e de e4.
 
 3. Repete os passos 1 e 2 para o fecho convexo (convex hull) da mesma
    superficie. O fecho devolvido pelo qhull herda so os vertices da casca
@@ -40,10 +41,12 @@ Dada uma superficie fechada (tipicamente um cortex, em .stl ou .ply), ele:
              comprimento de onda do modo i no fecho convexo
 
    Aqui o comprimento de onda de um modo de autovalor lambda e tomado como
-   pi*sqrt(2/lambda) -- numa esfera de raio R o modo dipolar tem lambda = 2/R^2,
-   e essa expressao devolve pi*R, a distancia, medida sobre a superficie, entre
-   o maximo e o minimo do modo. Como g_i e uma razao, a constante se cancela e
-   a escolha de convencao nao afeta o resultado.
+   2*pi*sqrt(2/lambda) -- numa esfera de raio R o modo dipolar tem
+   lambda = 2/R^2, e essa expressao devolve 2*pi*R, a circunferencia: uma
+   oscilacao completa do modo da uma volta num circulo maximo. Como g_i e uma
+   razao, a constante se cancela e a escolha de convencao nao afeta o
+   resultado. Na figura, a barra verde de cada modo tem o comprimento de onda
+   dividido por pi, 2*sqrt(2/lambda): na esfera, o diametro.
 
 
 COMO USAR
@@ -89,7 +92,7 @@ As colunas sao:
     direction                indice do modo dipolar (1, 2, 3).
     lambda_surface           autovalor do modo na superficie.
     lambda_hull              autovalor do modo correspondente no fecho convexo.
-    wavelength_surface       pi*sqrt(2/lambda) para a superficie.
+    wavelength_surface       2*pi*sqrt(2/lambda) para a superficie.
     wavelength_hull          idem para o fecho convexo.
     g_dir                    o indice direcional, wavelength_surface dividido
                              por wavelength_hull.

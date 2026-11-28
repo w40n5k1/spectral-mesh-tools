@@ -1,14 +1,14 @@
 """
-Compare meshtools 1.1 with the two legacy codes it came from.
+Compare meshtools 1.2 with the two legacy codes it came from.
 
     python tests/check_against_legacy.py
     python tests/check_against_legacy.py --keep       keep the working folder
 
 Version 1.0 reproduced the legacy codes: same output files, same console text,
 same figures. The check of that statement is this file as it stands in the
-commit "meshtools 1.0". Version 1.1 departs from the legacy codes on purpose
-(README.md lists where). This script shows that it departs from them only
-there.
+commit "meshtools 1.0". Versions 1.1 and 1.2 depart from the legacy codes on
+purpose (README.md lists where). This script shows that they depart from them
+only there.
 
 Part 1, source.  Every function of the package and of the two command-line
 scripts is compared with the legacy function it came from, and classed as
@@ -17,29 +17,39 @@ scripts is compared with the legacy function it came from, and classed as
     identical code   same statements; only the name, the docstring, or the
                      name of a function it calls differs
     changed          the statements differ (the reasons are in README.md)
-    new              made from part of a legacy function, or added in 1.1
+    new              made from part of a legacy function, or added since 1.0
 
 The run fails if a function expected to be identical is not.
 
 Part 2, spectralmesh.py against v12.  Both are run on generated test meshes,
-in separate folders.  Every output file must be identical, except mesh.version
-(a time stamp then, the SHA-256 of the mesh now).  The console text must be
-identical apart from that stamp.
+in separate folders.  Every output file must be identical, with two
+exceptions: mesh.version (a time stamp then, the SHA-256 of the mesh and the
+cache layout now), and the cleaned mesh, which v12 stored in single precision
+and which must be the same mesh once rounded to single precision.  The
+console text must be identical apart from the stamp.
 
 Part 3, spectralmesh_dipolar_modes.py against v2.19.  The two result tables of
 every mesh are compared entry by entry:
 
     areas, g_global          equal
     directions 1 and 2       eigenvalues, g_dir and axis_alignment equal
-    direction 3              v2.19 returns one of two eigenvalues, according
-                             to the sign ARPACK happens to give e4.  Both are
-                             obtained here: v2.19 is run a second time with e4
-                             reversed.  The new eigenvalue must lie between
-                             them, and equal them when they coincide.
-    wavelengths              pi*sqrt(2/lambda) now, 2*sqrt(2/lambda) then
+    direction 3              with --spectral-gap: equal.  Otherwise theta* is
+                             now the centre of the dipolar arc, with the ends
+                             of the arc located by bisection, where v2.19 took
+                             sample len(arc)//2 of the 0.5 degree grid.  For an
+                             arc with an odd number of samples v2.19 took the
+                             middle sample, and the new theta* must be within
+                             0.25 degree of it.  For an even number v2.19
+                             returned one of two eigenvalues, according to the
+                             sign ARPACK happens to give e4; both are obtained
+                             here (v2.19 is run a second time with e4
+                             reversed) and the new eigenvalue must lie between
+                             them.
+    wavelengths              2*pi*sqrt(2/lambda) now, 2*sqrt(2/lambda) then
     g_dir                    sqrt(lambda_hull / lambda_surface), then and now
-    modes and dipole axes    equal up to sign; the sign now makes the largest
-                             component of the dipole axis positive
+    modes and dipole axes    where the mode is the same, equal up to sign; the
+                             sign now makes the largest component of the
+                             dipole axis positive
 
 About the start vector.  ARPACK starts its iteration from a random vector.
 meshtools now fixes it (spectrum.ARPACK_SEED); the legacy codes let SciPy draw
@@ -94,6 +104,7 @@ MAP = [
     ("dipolar", "build_adjacency_csr_and_edge_lists", [("v12", "build_adjacency_csr_and_edge_lists"), ("v2_19", "build_adjacency_csr_and_edge_lists")], "identical text"),
     ("dipolar", "is_dipolar_mode",                    [("v12", "is_dipolar_mode"), ("v2_19", "is_dipolar_mode")], "identical text"),
     ("dipolar", "mode_wavelength",                    [("v2_19", "_mode_scale_bar_length")], "changed"),
+    ("dipolar", "mode_scale_bar_length",              [("v2_19", "_mode_scale_bar_length")], "changed"),
     ("dipolar", "dipole_axis",                        [("v2_19", "dipole_axis")], "identical text"),
     ("dipolar", "orient_mode",                        [], "new"),
     ("dipolar", "_extract_circular_runs",             [("v2_19", "_extract_circular_runs")], "identical text"),
@@ -102,7 +113,8 @@ MAP = [
     ("dipolar", "find_dipolar_arcs",                  [("v2_19", "find_dipolar_arcs")], "identical text"),
     ("dipolar", "CriterionContext",                   [("v2_19", "CriterionContext")], "identical text"),
     ("dipolar", "_arc_midpoint_theta",                [("v2_19", "_arc_midpoint_theta")], "changed"),
-    ("dipolar", "criterion_arc_midpoint",             [("v2_19", "criterion_arc_midpoint")], "identical text"),
+    ("dipolar", "locate_arc_ends",                    [], "new"),
+    ("dipolar", "criterion_arc_midpoint",             [("v2_19", "criterion_arc_midpoint")], "changed"),
     ("dipolar", "criterion_spectral_gap",             [("v2_19", "criterion_spectral_gap")], "identical text"),
     ("dipolar", "select_dipolar_angle",               [("v2_19", "select_dipolar_angle")], "changed"),
     ("dipolar", "compute_dipolar_triplet",            [("v2_19", "compute_dipolar_triplet")], "changed"),
@@ -118,6 +130,7 @@ MAP = [
     ("files", "mesh_version",            [("v12", "process_mesh")], "new"),
     ("files", "list_mesh_files",         [("v12", "main"), ("v2_19", "batch_process_meshes")], "new"),
     ("files", "load_largest_component",  [("v12", "load_mesh_and_spectrum_with_version"), ("v2_19", "process_mesh")], "new"),
+    ("files", "save_mesh_ply",           [], "new"),
     ("files", "load_mesh_and_spectrum_with_version", [("v12", "load_mesh_and_spectrum_with_version")], "changed"),
     ("files", "save_cached_spectrum",    [("v12", "save_cached_spectrum")], "identical text"),
     ("files", "save_dipolar_modes_csv",  [("v2_19", "save_cached_spectrum")], "identical code"),
@@ -132,7 +145,7 @@ MAP = [
     ("visualization", "add_shared_colorbar",  [("v12", "add_shared_colorbar"), ("v2_19", "add_shared_colorbar")], "identical code"),
     ("visualization", "add_eigenmode_subplot",     [("v12", "add_eigenmode_subplot")], "changed"),
     ("visualization", "add_mode_dipole_scale_bar", [("v2_19", "add_mode_dipole_scale_bar")], "identical code",
-        {"_mode_scale_bar_length": "mode_wavelength"}),
+        {"_mode_scale_bar_length": "mode_scale_bar_length"}),
     ("visualization", "add_dipolar_mode_subplot",  [("v2_19", "add_eigenmode_subplot")], "changed"),
     ("visualization", "plot_eigenmodes",      [("v12", "plot_eigenmodes"), ("v2_19", "plot_eigenmodes")], "changed"),
     ("visualization", "show_plot",            [("v12", "show_plot"), ("v2_19", "show_plot")], "changed"),
@@ -212,7 +225,7 @@ def check_source() -> bool:
         counts[verdict] = counts.get(verdict, 0) + 1
         mapped.update(sources)
         same_name = all(old == name for _, old in sources)
-        origin = ("added in 1.1" if not sources
+        origin = ("added since 1.0" if not sources
                   else " + ".join(src for src, _ in sources) if same_name
                   else ", ".join(f"{src} {old}" for src, old in sources))
         rows.append((f"{where}: {name}" if where.endswith(".py") else f"{where}.{name}", origin, verdict))
@@ -352,6 +365,13 @@ def same_file(a: Path, b: Path) -> bool:
     return a.read_bytes() == b.read_bytes()
 
 
+def same_mesh_in_single_precision(a: Path, b: Path) -> bool:
+    """The same faces, and the same vertices once rounded to single precision."""
+    x, y = trimesh.load_mesh(a, process=False), trimesh.load_mesh(b, process=False)
+    return (np.array_equal(x.faces, y.faces)
+            and np.array_equal(np.asarray(x.vertices, dtype=np.float32), np.asarray(y.vertices, dtype=np.float32)))
+
+
 def produced(root: Path) -> dict:
     """{relative path: path} of every file a run wrote, programs and inputs left out."""
     programs = {"run_fixed_start.py", "spectralmesh.py", "spectralmesh_dipolar_modes.py",
@@ -396,10 +416,13 @@ def check_decomposer(work: Path, meshes: Path) -> bool:
             consoles[which] = run_steps(roots[which], which == "legacy", inbox, steps, meshes)
         old, new = produced(roots["legacy"]), produced(roots["new"])
 
-        problems  = [f"only in {w}: {n}" for w, names in (("v12", old.keys() - new.keys()), ("1.1", new.keys() - old.keys()))
+        problems  = [f"only in {w}: {n}" for w, names in (("v12", old.keys() - new.keys()), ("1.2", new.keys() - old.keys()))
                      for n in sorted(names)]
-        compared  = [n for n in sorted(old.keys() & new.keys()) if Path(n).name != "mesh.version"]
+        common    = sorted(old.keys() & new.keys())
+        cleaned   = [n for n in common if n.endswith("_clean.ply")]
+        compared  = [n for n in common if Path(n).name != "mesh.version" and n not in cleaned]
         problems += [f"differs: {n}" for n in compared if not same_file(old[n], new[n])]
+        problems += [f"not the same mesh: {n}" for n in cleaned if not same_mesh_in_single_precision(old[n], new[n])]
 
         a, b = consoles["legacy"].split("\n"), consoles["new"].split("\n")
         if title in ANY_ORDER:
@@ -407,14 +430,15 @@ def check_decomposer(work: Path, meshes: Path) -> bool:
         if a != b:
             line = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
             problems.append(f"console differs at line {line + 1}:\n      v12: {a[line] if line < len(a) else '(end)'}"
-                            f"\n      1.1: {b[line] if line < len(b) else '(end)'}")
+                            f"\n      1.2: {b[line] if line < len(b) else '(end)'}")
         if problems:
             ok = False
             print(f"  FAIL  {title}")
             for problem in problems:
                 print(f"        {problem}")
         else:
-            print(f"  ok    {title}: {len(compared)} output files identical, "
+            print(f"  ok    {title}: {len(compared)} output files identical, {len(cleaned)} cleaned "
+                  f"mesh{'es' if len(cleaned) != 1 else ''} the same in single precision, "
                   f"{len(b) - 1} console lines identical" + (" (in any order)" if title in ANY_ORDER else ""))
     return ok
 
@@ -443,7 +467,31 @@ def close(a: float, b: float) -> bool:
     return abs(a - b) <= TOLERANCE * max(abs(a), abs(b), 1.0)
 
 
-def compare_dipolar_results(stem: str, old_dir: Path, reversed_dir: Path, new_dir: Path):
+def selected_angles(console: str) -> dict:
+    """{(mesh stem, 'surface' or 'hull'): (theta* in degrees, criterion)} as printed by a run."""
+    found, stem = {}, None
+    for line in console.split("\n"):
+        started = re.match(r"Processing: (\S+)", line)
+        if started:
+            stem = Path(started.group(1)).stem
+        chosen = re.match(r"\[(surface|hull)\]\s+Selected θ\* = ([\d.]+)°\s+\[(arc-midpoint|spectral-gap)", line)
+        if chosen:
+            found[stem, chosen.group(1)] = (float(chosen.group(2)), chosen.group(3))
+    return found
+
+
+def angle_between(a: float, b: float) -> float:
+    """
+    Distance in degrees between two values of theta. theta is defined modulo
+    180 degrees, and reversing e3 or e4 turns it into 180 - theta, so b and
+    -b stand for the same mode.
+    """
+    circular = lambda x: min(x % 180.0, 180.0 - x % 180.0)
+    return min(circular(a - b), circular(a + b))
+
+
+def compare_dipolar_results(stem: str, old_dir: Path, reversed_dir: Path, new_dir: Path,
+                            theta_old: dict, theta_new: dict):
     """
     Compare the two tables one mesh gets from v2.19 (`old_dir`; `reversed_dir`
     with e4 reversed) and from the new program (`new_dir`). Returns the list of
@@ -460,32 +508,40 @@ def compare_dipolar_results(stem: str, old_dir: Path, reversed_dir: Path, new_di
         if any(n[key] != o[key] for n, o in zip(new, old)):
             problems.append(f"{key} differs")
 
-    degenerate = {}
+    same_mode = {}        # (direction, side) -> the mode is the one v2.19 computed
     for i in range(3):
         o, r, n = old[i], rev[i], new[i]
         for side in ("surface", "hull"):
             lam_old, lam_rev, lam_new = (number(x, f"lambda_{side}") for x in (o, r, n))
-            low, high = min(lam_old, lam_rev), max(lam_old, lam_rev)
-            degenerate[i, side] = close(low, high)
             if i < 2:
+                same_mode[i, side] = True
                 if not (n[f"lambda_{side}"] == o[f"lambda_{side}"] == r[f"lambda_{side}"]):
                     problems.append(f"direction {i + 1}, {side}: eigenvalue differs")
             else:
-                inside = low * (1 - TOLERANCE) <= lam_new <= high * (1 + TOLERANCE)
-                if degenerate[i, side]:
-                    verdict = "equal" if close(lam_new, lam_old) else "DIFFERENT"
-                    report.append(f"direction 3, {side:<8} v2.19 gives λ = {lam_old:.9f} for either sign of e4; "
-                                  f"1.1 gives {lam_new:.9f}   {verdict}")
-                else:
-                    verdict = "between" if inside and not close(lam_new, low) and not close(lam_new, high) else "NOT BETWEEN"
-                    report.append(f"direction 3, {side:<8} v2.19 gives λ = {low:.9f} or {high:.9f}; "
-                                  f"1.1 gives {lam_new:.9f}   {verdict}")
+                low, high = min(lam_old, lam_rev), max(lam_old, lam_rev)
+                (angle_old, criterion), (angle_new, _) = theta_old[stem, side], theta_new[stem, side]
+                moved = angle_between(angle_new, angle_old)
+                same_mode[i, side] = criterion == "spectral-gap"
+                if criterion == "spectral-gap":
+                    verdict = "equal" if close(lam_new, lam_old) and close(low, high) else "DIFFERENT"
+                    report.append(f"direction 3, {side:<8} spectral gap: λ = {lam_old:.9f} in v2.19, "
+                                  f"{lam_new:.9f} in 1.2   {verdict}")
+                elif close(low, high):          # arc with an odd number of samples
+                    verdict = "within 0.25°" if moved <= 0.25 + 1e-9 else "TOO FAR"
+                    report.append(f"direction 3, {side:<8} v2.19: θ* = {angle_old:g}°, λ = {lam_old:.9f} for either sign "
+                                  f"of e4; 1.2: θ* = {angle_new:.3f}°, λ = {lam_new:.9f}   "
+                                  f"θ* moved by {moved:.3f}°: {verdict}")
+                else:                           # arc with an even number of samples
+                    inside  = low * (1 - TOLERANCE) <= lam_new <= high * (1 + TOLERANCE)
+                    verdict = "between" if inside and moved <= 0.5 + 1e-9 else "NOT BETWEEN"
+                    report.append(f"direction 3, {side:<8} v2.19: λ = {low:.9f} or {high:.9f}; "
+                                  f"1.2: θ* = {angle_new:.3f}°, λ = {lam_new:.9f}   {verdict}")
                 if verdict.isupper():
-                    problems.append(f"direction 3, {side}: eigenvalue {verdict.lower()}")
+                    problems.append(f"direction 3, {side}: {verdict.lower()}")
 
             # Length convention, then and now
-            if not close(number(n, f"wavelength_{side}"), math.pi * math.sqrt(2.0 / lam_new)):
-                problems.append(f"direction {i + 1}, {side}: wavelength is not pi*sqrt(2/lambda)")
+            if not close(number(n, f"wavelength_{side}"), 2.0 * math.pi * math.sqrt(2.0 / lam_new)):
+                problems.append(f"direction {i + 1}, {side}: wavelength is not 2*pi*sqrt(2/lambda)")
             if not close(number(o, f"wavelength_{side}"), 2.0 * math.sqrt(2.0 / lam_old)):
                 problems.append(f"direction {i + 1}, {side}: legacy wavelength is not 2*sqrt(2/lambda)")
 
@@ -494,13 +550,13 @@ def compare_dipolar_results(stem: str, old_dir: Path, reversed_dir: Path, new_di
             if axis[np.argmax(np.abs(axis))] <= 0 or not close(float(np.linalg.norm(axis)), 1.0):
                 problems.append(f"direction {i + 1}, {side}: axis is not oriented")
 
-        for row, name in ((n, "1.1"), (o, "v2.19")):
+        for row, name in ((n, "1.2"), (o, "v2.19")):
             ratio = math.sqrt(number(row, "lambda_hull") / number(row, "lambda_surface"))
             if not close(number(row, "g_dir"), ratio):
                 problems.append(f"direction {i + 1}: g_dir of {name} is not sqrt(lambda_hull/lambda_surface)")
 
         # Where the mode itself is unchanged, so are g_dir, the alignment and, up to sign, the axes
-        if degenerate[i, "surface"] and degenerate[i, "hull"]:
+        if same_mode[i, "surface"] and same_mode[i, "hull"]:
             for key in ("g_dir", "axis_alignment"):
                 if not close(number(n, key), number(o, key)):
                     problems.append(f"direction {i + 1}: {key} differs")
@@ -525,7 +581,7 @@ def compare_dipolar_results(stem: str, old_dir: Path, reversed_dir: Path, new_di
             if j < 2:
                 if not (np.array_equal(a, b) or np.array_equal(a, -b)):
                     problems.append(f"mode {j + 1} differs from v2.19 by more than its sign")
-            elif degenerate[2, "surface"] and min(np.abs(a - b).max(), np.abs(a + b).max()) > TOLERANCE:
+            elif same_mode[2, "surface"] and min(np.abs(a - b).max(), np.abs(a + b).max()) > TOLERANCE:
                 problems.append("mode 3 differs from v2.19 by more than its sign")
     return problems, report
 
@@ -534,16 +590,16 @@ def check_dipolar(work: Path, meshes: Path) -> bool:
     print("\nPART 3: spectralmesh_dipolar_modes.py AGAINST v2.19")
     roots = {"v2.19": work / "dipolar" / "legacy",
              "v2.19, e4 reversed": work / "dipolar" / "legacy_e4_reversed",
-             "1.1": work / "dipolar" / "new"}
-    run_steps(roots["v2.19"], True, DIPOLAR_INBOX, DIPOLAR_STEPS, meshes)
+             "1.2": work / "dipolar" / "new"}
+    theta_old = selected_angles(run_steps(roots["v2.19"], True, DIPOLAR_INBOX, DIPOLAR_STEPS, meshes))
     run_steps(roots["v2.19, e4 reversed"], True, DIPOLAR_INBOX, DIPOLAR_STEPS, meshes, reverse_e4=True)
-    run_steps(roots["1.1"], False, DIPOLAR_INBOX, DIPOLAR_STEPS, meshes)
+    theta_new = selected_angles(run_steps(roots["1.2"], False, DIPOLAR_INBOX, DIPOLAR_STEPS, meshes))
 
     ok = True
-    stems = sorted(p.name for p in roots["1.1"].iterdir()
+    stems = sorted(p.name for p in roots["1.2"].iterdir()
                    if p.is_dir() and p.name not in ("meshtools", "_Input_Meshes", "__pycache__"))
     for stem in stems:
-        problems, report = compare_dipolar_results(stem, *(roots[k] / stem for k in roots))
+        problems, report = compare_dipolar_results(stem, *(roots[k] / stem for k in roots), theta_old, theta_new)
         print(f"  {'FAIL' if problems else 'ok  '}  {stem}")
         for line in report:
             print(f"          {line}")

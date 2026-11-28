@@ -104,7 +104,40 @@ def load_largest_component(mesh_file) -> "trimesh.Trimesh":
     return mesh
 
 
+def save_mesh_ply(mesh, path) -> None:
+    """
+    Write a triangle mesh as a binary PLY with double-precision coordinates:
+    reading the file back returns the same vertices, to the last bit.
+    (The PLY writer of trimesh stores single precision.)
+    """
+    vertices = np.ascontiguousarray(mesh.vertices, dtype="<f8")
+    faces = np.empty(len(mesh.faces), dtype=[("count", "u1"), ("index", "<i4", (3,))])
+    faces["count"] = 3
+    faces["index"] = mesh.faces
+    header = (
+        "ply\n"
+        "format binary_little_endian 1.0\n"
+        f"element vertex {len(vertices)}\n"
+        "property double x\n"
+        "property double y\n"
+        "property double z\n"
+        f"element face {len(faces)}\n"
+        "property list uchar int vertex_indices\n"
+        "end_header\n"
+    )
+    with open(path, "wb") as f:
+        f.write(header.encode("ascii"))
+        f.write(vertices.tobytes())
+        f.write(faces.tobytes())
+
+
 # -------------------- Spectrum Cache Logic --------------------
+
+# Number of the cache layout. It is part of the stamp kept in mesh.version, so
+# raising it makes every cache written under an earlier layout be rebuilt.
+#   2: the cleaned mesh is stored in double precision.
+CACHE_LAYOUT = 2
+
 
 def load_mesh_and_spectrum_with_version(
     raw_path,
@@ -118,14 +151,17 @@ def load_mesh_and_spectrum_with_version(
     `cache_dir`, computing and caching whatever is missing.
 
     Cache files, all in cache_dir:
-        <stem>_clean.ply      cleaned mesh (load_largest_component)
-        mesh.version          version string of the input the cache was built from
+        <stem>_clean.ply      cleaned mesh (load_largest_component), in double
+                              precision: a later run reads back exactly the
+                              mesh L and M were computed from
+        mesh.version          stamp of the cache: the version string of the
+                              input it was built from, and CACHE_LAYOUT
         L.npz, M.npz          robust-Laplacian stiffness and mass matrices
         <stem>_spectrum.npz   'evals' and 'modes', trivial mode already dropped.
                               Also the output file read by other tools.
 
-    Invalidation: when `current_version` differs from the stored one, or the
-    cleaned mesh is missing, the mesh is rebuilt and L, M and the spectrum are
+    Invalidation: when the stamp differs from the stored one, or the cleaned
+    mesh is missing, the mesh is rebuilt and L, M and the spectrum are
     deleted, so everything downstream is recomputed from the new mesh.  When
     the spectrum file holds fewer than `mode_count` modes it is recomputed in
     full and replaced (ARPACK has to be rerun anyway, so there is nothing to
@@ -143,18 +179,19 @@ def load_mesh_and_spectrum_with_version(
     spectrum_cache = cache_dir / f"{raw_path.stem}_spectrum.npz"
 
     # 1. Mesh caching + version check
-    saved_version = version_file.read_text().strip() if version_file.exists() else ""
+    stamp       = f"{current_version} layout {CACHE_LAYOUT}"
+    saved_stamp = version_file.read_text().strip() if version_file.exists() else ""
 
-    if not mesh_cache.exists() or saved_version != current_version:
+    if not mesh_cache.exists() or saved_stamp != stamp:
         mesh = load_largest_component(raw_path)
-        mesh.export(str(mesh_cache), file_type="ply")
-        version_file.write_text(current_version)
+        save_mesh_ply(mesh, mesh_cache)
+        version_file.write_text(stamp)
         print(f"Exported cleaned mesh to {mesh_cache}")
         # Everything derived from the previous mesh is now stale
         for stale in (L_cache, M_cache, spectrum_cache):
             stale.unlink(missing_ok=True)
     else:
-        mesh = trimesh.load(mesh_cache, process=False)
+        mesh = trimesh.load_mesh(mesh_cache, process=False)
         print(f"Loaded cleaned mesh from {mesh_cache}")
 
     verts = np.asarray(mesh.vertices)

@@ -30,7 +30,9 @@ A folder named after the mesh, created next to this script, containing:
     <mesh>.<ext>                  copy of the input mesh; replaced when the
                                   input is replaced by another of the same name.
     <mesh>_clean.ply              cleaned mesh: largest component, merged vertices.
-    mesh.version                  SHA-256 of the input the cache was built from.
+                                  Stored in double precision.
+    mesh.version                  stamp of the cache: SHA-256 of the input it was
+                                  built from, and the number of the cache layout.
     L.npz, M.npz                  stiffness and mass matrices.
     <mesh>_spectrum.npz           'evals' and 'modes', trivial mode dropped.
     <mesh>_spectrum_dipolar.npz   with --dipolar-modes: the three dipolar modes.
@@ -38,9 +40,10 @@ A folder named after the mesh, created next to this script, containing:
 A later run reuses what is already in the folder; see
 meshtools.files.load_mesh_and_spectrum_with_version for the rules.
 
-Each mode panel of the figure has a green bar of length pi*sqrt(2/lambda):
-for a dipolar mode on a sphere of radius R that is pi*R, the distance along
-the surface from the maximum of the mode to its minimum.
+Each mode panel of the figure has a green bar of length 2*sqrt(2/lambda): the
+wavelength of the mode, 2*pi*sqrt(2/lambda), divided by pi. For a dipolar mode
+on a sphere of radius R the wavelength is the circumference, 2*pi*R, and the
+bar is the diameter, 2R.
 
 This file is the command-line program. The functions it calls are in the
 meshtools package. It comes from spectralmesh_v12.py, kept under legacy/.

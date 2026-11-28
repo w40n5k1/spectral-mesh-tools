@@ -21,8 +21,8 @@ spectralmesh_dipolar_modes.py, sit in the folder above this one.
 
 Version 1.0 was refactored from spectralmesh_v12.py and
 spectralmesh_dipolar_modes_v2_19.py, both kept under legacy/, and reproduces
-them. Version 1.1 corrects defects those codes had; README.md lists each
-change and tests/ checks it.
+them. Versions 1.1 and 1.2 correct defects those codes had; README.md lists
+each change and tests/ checks it.
 """
 
-__version__ = "1.1"
+__version__ = "1.2"
